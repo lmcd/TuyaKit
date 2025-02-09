@@ -1,0 +1,41 @@
+{
+  "pins" : [
+    {
+      "identity" : "anycodable",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Flight-School/AnyCodable",
+      "state" : {
+        "revision" : "862808b2070cd908cb04f9aafe7de83d35f81b05",
+        "version" : "0.6.7"
+      }
+    },
+    {
+      "identity" : "bytesparser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/dagronf/BytesParser",
+      "state" : {
+        "revision" : "6596799cc9238fc530fa578a220e6dafdc71520f",
+        "version" : "1.0.0"
+      }
+    },
+    {
+      "identity" : "lerp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/dclelland/Lerp",
+      "state" : {
+        "revision" : "4c37d6327684f99855eac82edbc744bea6868b43",
+        "version" : "2.2.1"
+      }
+    },
+    {
+      "identity" : "swift-log",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-log",
+      "state" : {
+        "revision" : "96a2f8a0fa41e9e09af4585e2724c4e825410b91",
+        "version" : "1.6.2"
+      }
+    }
+  ],
+  "version" : 2
+}
