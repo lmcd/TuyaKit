@@ -7,7 +7,7 @@
 
 import Foundation
 
-public class CutainDevice: Device, Devicable {
+public class CutainDevice: Device<CutainDevice.DataPointKey> {
     public enum DataPointKey: Int, DataPointKeyable {
         case curtainSwitch1 = 1
         case percentControl1 = 2

@@ -7,6 +7,6 @@
 
 import Foundation
 
-public class GenericDevice<DataPointKey: DataPointKeyable>: Device, Devicable {
+public class GenericDevice: Device<Int> {
 
 }

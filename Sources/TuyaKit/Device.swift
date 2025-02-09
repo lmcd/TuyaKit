@@ -12,6 +12,68 @@ import Network
 import BytesParser
 import Logging
 
+public struct ConnectionSettings {
+    /// The number of seconds that TCP waits before timing out its handshake.
+    let timeout: Int
+    /// How many times should we retry if connection fails?
+    let retryLimit: Int
+    /// How long should we wait before trying to connect again after failure?
+    let retryDelay: Int?
+    /// How long should we wait between heartbeat messages, to keep the connection alive
+    /// If `nil`, don't send hearbeats
+    let heartbeatInterval: Int?
+    
+    let dataPointCacheTime: Int?
+    
+    public init(
+        timeout: Int = 1,
+        retryLimit: Int = 5,
+        retryDelay: Int? = 0,
+        heartbeatInterval: Int? = 3,
+        dataPointCacheTime: Int? = nil
+    ) {
+        self.timeout = timeout
+        self.retryLimit = retryLimit
+        self.retryDelay = retryDelay
+        self.heartbeatInterval = heartbeatInterval
+        self.dataPointCacheTime = dataPointCacheTime
+    }
+}
+
+public enum ProtocolVersion: String, Codable, Comparable {
+    /// Work in progress
+    case v3_1 = "3.1"
+    /// 3.3 protocol is fully implemented
+    case v3_3 = "3.3"
+    /// Work in progress
+    case v3_4 = "3.4"
+    /// Work in progress
+    case v3_5 = "3.5"
+    
+    public static func <(lhs: Self, rhs: Self) -> Bool {
+        lhs.number < rhs.number
+    }
+    
+    var number: Double {
+        switch self {
+        case .v3_1: 3.1
+        case .v3_3: 3.3
+        case .v3_4: 3.4
+        case .v3_5: 3.5
+        }
+    }
+    
+    /// The version ascii string just converted to `Data`
+    var data: Data {
+        rawValue.data(using: .ascii)!
+    }
+    
+    /// Version string + 12 zero bytes
+    var protocolHeader: Data {
+        data + Data(repeating: 0, count: 12)
+    }
+}
+
 public enum Command: UInt32 {
     // See here: https://github.com/tuya/tuya-iotos-embeded-sdk-wifi-ble-bk7231n/blob/master/sdk/include/lan_protocol.h
     
@@ -67,7 +129,7 @@ extension Command {
         }
     }
     
-    func payloadType(forDeviceType deviceType: Device.DeviceType) -> TuyaPayload.Type {
+    func payloadType(forDeviceType deviceType: DeviceType) -> TuyaPayload.Type {
         let payloads: any DevicePayloads
         
         switch deviceType {
@@ -98,7 +160,38 @@ extension Command {
     }
 }
 
-public class Device: DeviceProtocol {
+public enum DeviceType: String, Codable {
+    case `default`
+    case device22
+    case v3_4
+    case v3_5
+    case gateway
+    case gateway_v3_4
+    case gateway_v3_5
+    case zigbee
+    case zigbee_v3_4
+    case zigbee_v3_5
+}
+
+public actor StreamPublisher<T> {
+    private var observers: [(T) -> Void] = []
+    
+    public func subscribe() -> AsyncStream<T> {
+        AsyncStream { continuation in
+            observers.append { value in
+                continuation.yield(value)
+            }
+        }
+    }
+    
+    public func publish(_ value: T) {
+        for observer in observers {
+            observer(value)
+        }
+    }
+}
+
+public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     public static func == (lhs: Device, rhs: Device) -> Bool {
         lhs.id == rhs.id
     }
@@ -106,13 +199,7 @@ public class Device: DeviceProtocol {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
     }
-    
-    public protocol Delegate: AnyObject {
-        func deviceDidConnect(_ device: Device)
-        func deviceDidDisconnect(_ device: Device, error: Swift.Error?)
-        func device(_ device: Device, didReceiveStatus status: [String: Any])
-    }
-    
+
     public enum Error: LocalizedError {
         case invalidJSON
         case invalidCRC
@@ -215,88 +302,11 @@ public class Device: DeviceProtocol {
         }
     }
     
-    public enum Version: String, Codable, Comparable {
-        /// Work in progress
-        case v3_1 = "3.1"
-        /// 3.3 protocol is fully implemented
-        case v3_3 = "3.3"
-        /// Work in progress
-        case v3_4 = "3.4"
-        /// Work in progress
-        case v3_5 = "3.5"
-        
-        public static func <(lhs: Version, rhs: Version) -> Bool {
-            lhs.number < rhs.number
-        }
-        
-        var number: Double {
-            switch self {
-            case .v3_1: 3.1
-            case .v3_3: 3.3
-            case .v3_4: 3.4
-            case .v3_5: 3.5
-            }
-        }
-        
-        /// The version ascii string just converted to `Data`
-        var data: Data {
-            rawValue.data(using: .ascii)!
-        }
-        
-        /// Version string + 12 zero bytes
-        var protocolHeader: Data {
-            data + Data(repeating: 0, count: 12)
-        }
-    }
-    
-    public enum DeviceType: String, Codable {
-        case `default`
-        case device22
-        case v3_4
-        case v3_5
-        case gateway
-        case gateway_v3_4
-        case gateway_v3_5
-        case zigbee
-        case zigbee_v3_4
-        case zigbee_v3_5
-    }
-    
-    public struct ConnectionSettings {
-        /// The number of seconds that TCP waits before timing out its handshake.
-        let timeout: Int
-        /// How many times should we retry if connection fails?
-        let retryLimit: Int
-        /// How long should we wait before trying to connect again after failure?
-        let retryDelay: Int?
-        /// How long should we wait between heartbeat messages, to keep the connection alive
-        /// If `nil`, don't send hearbeats
-        let heartbeatInterval: Int?
-        
-        let dataPointCacheTime: Int?
-        
-        public init(
-            timeout: Int = 1,
-            retryLimit: Int = 5,
-            retryDelay: Int? = 0,
-            heartbeatInterval: Int? = 3,
-            dataPointCacheTime: Int? = nil
-        ) {
-            self.timeout = timeout
-            self.retryLimit = retryLimit
-            self.retryDelay = retryDelay
-            self.heartbeatInterval = heartbeatInterval
-            self.dataPointCacheTime = dataPointCacheTime
-        }
-    }
-    
     enum MessageMatchStrategy: Hashable {
         case sequenceNumber(sequenceNumber: Int)
         case sequenceNumberAndCommand(sequenceNumber: Int, command: Command)
         case command(command: Command)
     }
-    
-    weak var delegate: Delegate?
     
     /// Label in reverse domain name format to represent the logger and dispatch queue
     var label: String { "com.lmcd.Device" }
@@ -315,7 +325,7 @@ public class Device: DeviceProtocol {
     private var responseContinuations: [UInt32: CheckedContinuation<Response, Swift.Error>] = [:]
     
     /// A unique ID associated with the device
-    let id: String
+    public let id: String
     
     /// The IP address
     let address: String
@@ -330,7 +340,7 @@ public class Device: DeviceProtocol {
     }
     
     /// Device version, e.g. 3.1, 3.3, 3.4, 3.5
-    private let version: Version
+    private let version: ProtocolVersion
     private var nwConnection: NWConnection?
     
     private let localKey: String
@@ -355,35 +365,41 @@ public class Device: DeviceProtocol {
     /// A long-running task that sends a heartbeat message at a regular interval
     private var heartbeatTask: Task<Void, Never>?
     
-    var (statusStream, statusContinuation) = AsyncStream<[Int: Any]>.makeStream()
+    public enum Event {
+        case connectionStateChanged
+        case dataPointsChanged(keys: Set<DataPointKey>)
+    }
     
-    var knownDataPointIndexes: Set<Int> {
+    public var eventPublisher = StreamPublisher<Event>()
+
+    /// Like `knownDataPointIndexes`, but mapped to named keys
+    var knownDataPointKeys: Set<DataPointKey> {
         get async throws {
-            if let cachedKnownDataPointIndexes {
-                return cachedKnownDataPointIndexes
+            if let cachedKnownDataPointKeys {
+                return cachedKnownDataPointKeys
             }
             
-            let dataPointIndexes = Set(try await dataPoints.keys)
+            let dataPointIndexes = try await dataPoints.keys
+            let dataPointKeys = Set(dataPointIndexes.compactMap {
+                dataPointKey(at: $0)
+            })
             
-            cachedKnownDataPointIndexes = dataPointIndexes
+            cachedKnownDataPointKeys = dataPointKeys
             
-            return dataPointIndexes
+            return dataPointKeys
         }
     }
     
-    var cachedKnownDataPointIndexes: Set<Int>?
-    var cachedLastDataPoints: [Int: Any] = [:] {
-        didSet {
-            statusContinuation.yield(cachedLastDataPoints)
-        }
-    }
+    private var cachedKnownDataPointKeys: Set<DataPointKey>?
+    
+    var cachedLastDataPoints: [Int: Any] = [:]
     
     public init(
         id: String,
         name: String? = nil,
         address: String,
         localKey: String,
-        version: Version,
+        version: ProtocolVersion,
         type: DeviceType = .default,
         connectionSettings: ConnectionSettings = .init(),
         logLevel: Logger.Level = .debug
@@ -420,6 +436,79 @@ public class Device: DeviceProtocol {
 //        }
 //    }
     
+    public var dataPoints: [Int: Any] {
+        get async throws {
+            if !cachedLastDataPoints.isEmpty {
+                return cachedLastDataPoints
+            }
+            
+            let response = try await sendAndRecieve(command: .dpQuery)
+            let dataPoints = responseToDataPoints(response)
+            
+            cachedLastDataPoints = dataPoints
+            
+            return dataPoints
+        }
+    }
+    
+    /// Retrieve live data points from the device and map them to named keys
+    var keyedDataPoints: [DataPointKey: Any] {
+        get async throws {
+            dataPointsToKeyedDataPoints(try await dataPoints)
+        }
+    }
+
+    func dataPointsToKeyedDataPoints(_ dataPoints: [Int: Any]) -> [DataPointKey: Any] {
+        var namedDataPoints: [DataPointKey: Any] = [:]
+        
+        for (dataPointIndex, value) in dataPoints {
+            guard let dataPointKey = dataPointKey(at: dataPointIndex) else {
+                continue
+            }
+            
+            namedDataPoints[dataPointKey] = value
+        }
+        
+        return namedDataPoints
+    }
+    
+    @discardableResult
+    public func setValue(_ value: any Codable, for key: DataPointKey) async throws -> Response {
+        try await setValues([key: value])
+    }
+    
+    @discardableResult
+    public func setValues(_ values: [DataPointKey: any Codable]) async throws -> Response {
+        var indexedValues: [Int: any Codable] = [:]
+        
+        for (key, value) in values {
+            let index = try dataPointIndex(forKey: key)
+            indexedValues[index] = value
+        }
+        
+        return try await sendAndRecieve(
+            command: .control,
+            data: indexedValues
+        )
+    }
+    
+    public func dataPoint<T>(for key: DataPointKey) async throws -> T {
+        let dataPointIndex = try dataPointIndex(forKey: key)
+
+        return try await dataPoint(forKey: dataPointIndex)
+    }
+    
+    public func dataPoint<T: RawRepresentable>(for key: DataPointKey) async throws -> T {
+        let dataPointIndex = try dataPointIndex(forKey: key)
+
+        return try await dataPoint(forKey: dataPointIndex)
+    }
+    
+    /// Test if the device supports a specific data point
+    internal func supports(_ dataPointKey: DataPointKey) async throws -> Bool {
+        try await knownDataPointKeys.contains(dataPointKey)
+    }
+    
     func restartHeartbeatTask() {
         heartbeatTask?.cancel()
         
@@ -451,21 +540,6 @@ public class Device: DeviceProtocol {
         
         for (_, continuation) in continuations {
             continuation.resume(throwing: error)
-        }
-    }
-    
-    public var dataPoints: [Int: Any] {
-        get async throws {
-            if !cachedLastDataPoints.isEmpty {
-                return cachedLastDataPoints
-            }
-            
-            let response = try await sendAndRecieve(command: .dpQuery)
-            let dataPoints = responseToDataPoints(response)
-            
-            cachedLastDataPoints = dataPoints
-            
-            return dataPoints
         }
     }
     
@@ -555,7 +629,6 @@ public class Device: DeviceProtocol {
             }
             
             self.nwConnection = nwConnection
-            delegate?.deviceDidConnect(self)
             
             Task {
                 while nwConnection.state == .ready {
@@ -571,7 +644,12 @@ public class Device: DeviceProtocol {
                         /// Heartbeats come back with a `0` sequence number too
                         if sequenceNumber == 0 {
                             let updatedDataPoints = responseToDataPoints(message.response)
+                            let updatedKeyedDataPoints = dataPointsToKeyedDataPoints(updatedDataPoints)
+                            let keys = Set(updatedKeyedDataPoints.keys)
+                            
                             cachedLastDataPoints.merge(updatedDataPoints) { (_, new) in new }
+                            
+                            await eventPublisher.publish(.dataPointsChanged(keys: keys))
                         }
                         else if let continuation = responseContinuations.removeValue(forKey: sequenceNumber) {
                             
@@ -587,9 +665,18 @@ public class Device: DeviceProtocol {
                         await throwAllResponseContinuations(error)
                     }
                 }
+                
+                await eventPublisher.publish(.connectionStateChanged)
             }
             
-            cachedLastDataPoints = try await dataPoints
+            let initialDataPoints = try await dataPoints
+            let initialKeyedDataPoints = dataPointsToKeyedDataPoints(initialDataPoints)
+            let keys = Set(initialKeyedDataPoints.keys)
+            
+            cachedLastDataPoints = initialDataPoints
+            
+            await eventPublisher.publish(.connectionStateChanged)
+            await eventPublisher.publish(.dataPointsChanged(keys: keys))
             
             return nwConnection
         }
@@ -618,8 +705,6 @@ public class Device: DeviceProtocol {
     func disconnect(with error: Swift.Error? = nil) {
         nwConnection?.cancel()
         nwConnection = nil
-        
-        delegate?.deviceDidDisconnect(self, error: nil)
     }
     
     /// Some devices require an `updatedps` command to update data points
@@ -1034,5 +1119,24 @@ public class Device: DeviceProtocol {
         try writer.writeUInt32(prefix.suffix, .big)
         
         return try writer.data()
+    }
+    
+    func determinant() -> DataPointKey.Determinant {
+        return .defaultValue
+    }
+}
+
+extension Device {
+    public func dataPointKey(at index: Int) -> DataPointKey? {
+        DataPointKey(dataPointIndex: index, determinant: determinant())
+    }
+    
+    /// Get a numerica index for a data point given a `DataPointKey`
+    public func dataPointIndex(forKey key: DataPointKey) throws -> Int {
+        guard let dataPointIndex = key.dataPointIndex(determinedWith: determinant()) else {
+            throw Device.Error.dataPointNotFound
+        }
+        
+        return dataPointIndex
     }
 }

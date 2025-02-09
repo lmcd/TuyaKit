@@ -26,12 +26,12 @@ public class DeviceGroup {
                 case light = "dj"
                 case ceilingLight = "xdd"
                 
-                var deviceType: (any DeviceProtocol.Type) {
+                var deviceType: (any Deviceable.Type) {
                     switch self {
                     case .light:
                         return BulbDevice.self
                     default:
-                        return Device.self
+                        fatalError("fuck")
                     }
                 }
             }
@@ -40,8 +40,8 @@ public class DeviceGroup {
             let name: String?
             let address: String?
             let localKey: String?
-            let deviceType: Device.DeviceType
-            let version: Device.Version
+            let deviceType: DeviceType
+            let version: ProtocolVersion
         }
     }
     
@@ -49,18 +49,19 @@ public class DeviceGroup {
         case notAFileURL
     }
     
-    public private(set) var devices: Set<Device> = []
+    public private(set) var devices: [any Deviceable] = []
     
-    public init(devices: Set<Device> = []) {
+    public init(devices: [any Deviceable] = []) {
         self.devices = devices
     }
     
-    public func devices<T: DeviceProtocol>(ofType: T.Type) -> Set<T> {
+    public func devices<T: Deviceable>(ofType: T.Type) -> Set<T> {
         Set(devices.compactMap { $0 as? T })
     }
     
     @discardableResult
-    public func addDevices(fromFileAt url: URL, connectionSettings: Device.ConnectionSettings, delegate: Device.Delegate? = nil) throws -> [Device] {
+    public func addDevices(fromFileAt url: URL, connectionSettings: ConnectionSettings) throws -> [any Deviceable] {
+        
         guard url.isFileURL else {
             throw Error.notAFileURL
         }
@@ -79,7 +80,7 @@ public class DeviceGroup {
             from: data
         )
         
-        let devices: [Device] = tinyTuyaDevices.devices.compactMap { tuyaDevice in
+        let devices: [any Deviceable] = tinyTuyaDevices.devices.compactMap { tuyaDevice in
             guard let address = tuyaDevice.address,
                   let localKey = tuyaDevice.localKey else {
                 return nil
@@ -97,7 +98,6 @@ public class DeviceGroup {
                 version: .v3_3,
                 connectionSettings: connectionSettings
             )
-            device.delegate = delegate
             
             return device
         }
@@ -109,12 +109,12 @@ public class DeviceGroup {
         return devices
     }
     
-    public func addDevice(_ device: Device) {
-        devices.insert(device)
+    public func addDevice(_ device: any Deviceable) {
+        devices.append(device)
     }
     
-    public func removeDevice(_ device: Device) {
-        devices.remove(device)
+    public func removeDevice(_ device: any Deviceable) {
+        devices.append(device)
     }
 }
 

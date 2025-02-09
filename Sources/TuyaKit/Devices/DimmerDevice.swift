@@ -7,7 +7,7 @@
 
 import Foundation
 
-public class DimmerDevice: Device, Devicable {
+public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     public enum DataPointKey: Int, DataPointKeyable {
         case on = 1
         case brightness = 2
@@ -28,7 +28,7 @@ public class DimmerDevice: Device, Devicable {
     
     public var isOn: Bool {
         get async throws {
-            try await dataPoint(named: .on)
+            try await dataPoint(for: .on)
         }
     }
     
@@ -57,7 +57,7 @@ public class DimmerDevice: Device, Devicable {
     
     public var brightness: Double {
         get async throws {
-            let brightness = BulbDevice.tuyaValueToBrightness(try await dataPoint(named: .brightness))
+            let brightness = BulbDevice.tuyaValueToBrightness(try await dataPoint(for: .brightness))
             
             return brightness
         }
@@ -65,13 +65,13 @@ public class DimmerDevice: Device, Devicable {
     
     public var lightKind: LightKind {
         get async throws {
-            try await dataPoint(named: .lightKind)
+            try await dataPoint(for: .lightKind)
         }
     }
     
     public var mode: Mode {
         get async throws {
-            try await dataPoint(named: .mode)
+            try await dataPoint(for: .mode)
         }
     }
 

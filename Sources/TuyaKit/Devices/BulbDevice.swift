@@ -11,21 +11,8 @@ import Lerp
 import Logging
 
 /// Represents a Tuya-based Smart Light/Bulb
-public class BulbDevice: Device, Devicable {
-    public enum BulbType: String {
-        /// Type A - Uses DPS index 1-5
-        case A
-        /// Type B - Uses DPS index 20-27 (no index 1)
-        case B
-        /// Type C - Same as Type A except that it is using DPS 2 for brightness, which ranges from 0-1000.  These are the Feit branded dimmers found at Costco.
-        /// case C
-    }
-    
-    public typealias Determinant = BulbType
-    
-    public var determinant: BulbType { bulbType }
-    
-    public enum DataPointKey: String, CaseIterable, CustomStringConvertible, DataPointKeyable {
+public class BulbDevice: Device<BulbDevice.DataPointKey> {
+    public enum DataPointKey: String, CaseIterable, DataPointKeyable {
         struct Mapping {
             let a: Int?
             let b: Int?
@@ -56,21 +43,6 @@ public class BulbDevice: Device, Devicable {
         case lightToWake
         case powerOffMemory
         
-        public init?(dataPointIndex: Int, determinant: BulbType) {
-            for dataPointKey in Self.allCases {
-                if dataPointKey.mapping[determinant] == dataPointIndex {
-                    self = dataPointKey
-                    return
-                }
-            }
-            
-            return nil
-        }
-        
-        public func dataPointIndex(determinedWith determinant: BulbType) -> Int? {
-            mapping[determinant]
-        }
-        
         var mapping: Mapping {
             switch self {
             case .on:               .init(a: 1,   b: 20)
@@ -91,7 +63,35 @@ public class BulbDevice: Device, Devicable {
             }
         }
         
-        public var description: String { rawValue }
+        public init?(dataPointIndex: Int, determinant: BulbType) {
+            for dataPointKey in Self.allCases {
+                if dataPointKey.mapping[determinant] == dataPointIndex {
+                    self = dataPointKey
+                    return
+                }
+            }
+            
+            return nil
+        }
+        
+        public func dataPointIndex(determinedWith determinant: BulbType) -> Int? {
+            mapping[determinant]
+        }
+    }
+    
+    public enum BulbType: String, Determinantable {
+        public static var defaultValue: BulbType { .A }
+        
+        /// Type A - Uses DPS index 1-5
+        case A
+        /// Type B - Uses DPS index 20-27 (no index 1)
+        case B
+        /// Type C - Same as Type A except that it is using DPS 2 for brightness, which ranges from 0-1000.  These are the Feit branded dimmers found at Costco.
+        /// case C
+    }
+    
+    override func determinant() -> DataPointKey.Determinant {
+        return bulbType
     }
     
     public enum Transition: Int {
@@ -229,7 +229,7 @@ public class BulbDevice: Device, Devicable {
     
     public var isOn: Bool {
         get async throws {
-            try await dataPoint(named: .on)
+            try await dataPoint(for: .on)
         }
     }
     
@@ -258,13 +258,13 @@ public class BulbDevice: Device, Devicable {
     
     public var mode: Mode {
         get async throws {
-            try await dataPoint(named: .mode)
+            try await dataPoint(for: .mode)
         }
     }
     
     public var brightness: Double {
         get async throws {
-            let brightness: Int = try await dataPoint(named: .brightness)
+            let brightness: Int = try await dataPoint(for: .brightness)
             
             return Double(brightness) / 1000
         }
@@ -272,7 +272,7 @@ public class BulbDevice: Device, Devicable {
     
     public var color: Color {
         get async throws {
-            let hexValue: String = try await dataPoint(named: .color)
+            let hexValue: String = try await dataPoint(for: .color)
 
             return try tuyaValueToColor(hexValue: hexValue)
         }
@@ -280,7 +280,7 @@ public class BulbDevice: Device, Devicable {
     
     public var temperature: Double {
         get async throws {
-            let colorTemperature: Int = try await dataPoint(named: .temperature)
+            let colorTemperature: Int = try await dataPoint(for: .temperature)
             
             return Double(colorTemperature) / 1000
         }
@@ -288,19 +288,19 @@ public class BulbDevice: Device, Devicable {
     
     public var customScene: CustomScene {
         get async throws {
-            try await dataPoint(named: .customScene)
+            try await dataPoint(for: .customScene)
         }
     }
     
     public var scenePreset: ScenePreset {
         get async throws {
-            try await dataPoint(named: .scenePreset)
+            try await dataPoint(for: .scenePreset)
         }
     }
     
     public var timerSeconds: Int {
         get async throws {
-            try await dataPoint(named: .timer)
+            try await dataPoint(for: .timer)
         }
     }
     
@@ -309,9 +309,9 @@ public class BulbDevice: Device, Devicable {
         name: String? = nil,
         address: String,
         localKey: String,
-        version: Device.Version,
-        type: Device.DeviceType = .default,
-        connectionSettings: Device.ConnectionSettings = .init(),
+        version: ProtocolVersion,
+        type: DeviceType = .default,
+        connectionSettings: ConnectionSettings = .init(),
         logLevel: Logger.Level = .debug
     ) {
         super.init(
