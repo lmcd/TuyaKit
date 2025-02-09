@@ -236,13 +236,13 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     /// Turn device on
     @discardableResult
     public func turnOn() async throws -> Response {
-        try await setValue(true, at: dataPointIndex(forKey: .on))
+        try await setValue(true, for: .on)
     }
     
     /// Turn device off
     @discardableResult
     public func turnOff() async throws -> Response {
-        try await setValue(false, at: dataPointIndex(forKey: .on))
+        try await setValue(false, for: .on)
     }
     
     public func togglePower() async throws {

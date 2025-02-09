@@ -373,16 +373,13 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     public var eventPublisher = StreamPublisher<Event>()
 
     /// Like `knownDataPointIndexes`, but mapped to named keys
-    var knownDataPointKeys: Set<DataPointKey> {
+    public var knownDataPointKeys: Set<DataPointKey> {
         get async throws {
             if let cachedKnownDataPointKeys {
                 return cachedKnownDataPointKeys
             }
             
-            let dataPointIndexes = try await dataPoints.keys
-            let dataPointKeys = Set(dataPointIndexes.compactMap {
-                dataPointKey(at: $0)
-            })
+            let dataPointKeys = Set(try await dataPoints.keys)
             
             cachedKnownDataPointKeys = dataPointKeys
             
@@ -392,7 +389,23 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     
     private var cachedKnownDataPointKeys: Set<DataPointKey>?
     
-    var cachedLastDataPoints: [Int: Any] = [:]
+    /// Retrieve live data points from the device and map them to named keys
+    public var dataPoints: [DataPointKey: Any] {
+        get async throws {
+            if !cachedDataPoints.isEmpty {
+                return cachedDataPoints
+            }
+            
+            let response = try await sendAndRecieve(command: .dpQuery)
+            let dataPoints = responseToDataPoints(response)
+            
+            cachedDataPoints = dataPoints
+            
+            return dataPoints
+        }
+    }
+    
+    private var cachedDataPoints: [DataPointKey: Any] = [:]
     
     public init(
         id: String,
@@ -436,42 +449,6 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
 //        }
 //    }
     
-    public var dataPoints: [Int: Any] {
-        get async throws {
-            if !cachedLastDataPoints.isEmpty {
-                return cachedLastDataPoints
-            }
-            
-            let response = try await sendAndRecieve(command: .dpQuery)
-            let dataPoints = responseToDataPoints(response)
-            
-            cachedLastDataPoints = dataPoints
-            
-            return dataPoints
-        }
-    }
-    
-    /// Retrieve live data points from the device and map them to named keys
-    var keyedDataPoints: [DataPointKey: Any] {
-        get async throws {
-            dataPointsToKeyedDataPoints(try await dataPoints)
-        }
-    }
-
-    func dataPointsToKeyedDataPoints(_ dataPoints: [Int: Any]) -> [DataPointKey: Any] {
-        var namedDataPoints: [DataPointKey: Any] = [:]
-        
-        for (dataPointIndex, value) in dataPoints {
-            guard let dataPointKey = dataPointKey(at: dataPointIndex) else {
-                continue
-            }
-            
-            namedDataPoints[dataPointKey] = value
-        }
-        
-        return namedDataPoints
-    }
-    
     @discardableResult
     public func setValue(_ value: any Codable, for key: DataPointKey) async throws -> Response {
         try await setValues([key: value])
@@ -491,17 +468,33 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             data: indexedValues
         )
     }
-    
-    public func dataPoint<T>(for key: DataPointKey) async throws -> T {
-        let dataPointIndex = try dataPointIndex(forKey: key)
 
-        return try await dataPoint(forKey: dataPointIndex)
+    public func dataPoint<T>(for key: DataPointKey) async throws -> T {
+        let dataPoints = try await dataPoints
+        
+        guard let dataPoint = dataPoints[key] else {
+            throw Error.dataPointNotFound
+        }
+        
+        guard let typedDataPoint = dataPoint as? T else {
+            throw Error.couldNotCastDataPointToType
+        }
+        
+        return typedDataPoint
     }
     
     public func dataPoint<T: RawRepresentable>(for key: DataPointKey) async throws -> T {
-        let dataPointIndex = try dataPointIndex(forKey: key)
-
-        return try await dataPoint(forKey: dataPointIndex)
+        let dataPoints = try await dataPoints
+        
+        guard let dataPoint = dataPoints[key] as? T.RawValue else {
+            throw Error.dataPointNotFound
+        }
+        
+        guard let typedDataPoint = T.init(rawValue: dataPoint) else {
+            throw Error.couldNotCastDataPointToType
+        }
+        
+        return typedDataPoint
     }
     
     /// Test if the device supports a specific data point
@@ -543,15 +536,16 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
     }
     
-    func responseToDataPoints(_ response: Response) -> [Int: Any] {
+    func responseToDataPoints(_ response: Response) -> [DataPointKey: Any] {
         guard let jsonDataPoints = response["dps"] as? Response else {
             return [:]
         }
         
-        var dataPoints: [Int: Any] = [:]
+        var dataPoints: [DataPointKey: Any] = [:]
         
-        for (key, value) in jsonDataPoints {
-            guard let key = Int(key) else {
+        for (string, value) in jsonDataPoints {
+            guard let index = Int(string),
+                  let key = dataPointKey(at: index) else {
                 continue
             }
             
@@ -559,34 +553,6 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
         
         return dataPoints
-    }
-
-    public func dataPoint<T: RawRepresentable>(forKey key: Int) async throws -> T {
-        let dataPoints = try await dataPoints
-        
-        guard let dataPoint = dataPoints[key] as? T.RawValue else {
-            throw Error.dataPointNotFound
-        }
-        
-        guard let typedDataPoint = T.init(rawValue: dataPoint) else {
-            throw Error.couldNotCastDataPointToType
-        }
-        
-        return typedDataPoint
-    }
-    
-    public func dataPoint<T>(forKey key: Int) async throws -> T {
-        let dataPoints = try await dataPoints
-        
-        guard let dataPoint = dataPoints[key] else {
-            throw Error.dataPointNotFound
-        }
-        
-        guard let typedDataPoint = dataPoint as? T else {
-            throw Error.couldNotCastDataPointToType
-        }
-        
-        return typedDataPoint
     }
     
     func connect(retryCount: Int = 0) async throws -> NWConnection {
@@ -644,12 +610,12 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
                         /// Heartbeats come back with a `0` sequence number too
                         if sequenceNumber == 0 {
                             let updatedDataPoints = responseToDataPoints(message.response)
-                            let updatedKeyedDataPoints = dataPointsToKeyedDataPoints(updatedDataPoints)
-                            let keys = Set(updatedKeyedDataPoints.keys)
+                            let keys = Set(updatedDataPoints.keys)
                             
-                            cachedLastDataPoints.merge(updatedDataPoints) { (_, new) in new }
-                            
-                            await eventPublisher.publish(.dataPointsChanged(keys: keys))
+                            if !keys.isEmpty {
+                                cachedDataPoints.merge(updatedDataPoints) { (_, new) in new }
+                                await eventPublisher.publish(.dataPointsChanged(keys: keys))
+                            }
                         }
                         else if let continuation = responseContinuations.removeValue(forKey: sequenceNumber) {
                             
@@ -670,10 +636,9 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             }
             
             let initialDataPoints = try await dataPoints
-            let initialKeyedDataPoints = dataPointsToKeyedDataPoints(initialDataPoints)
-            let keys = Set(initialKeyedDataPoints.keys)
+            let keys = Set(initialDataPoints.keys)
             
-            cachedLastDataPoints = initialDataPoints
+            cachedDataPoints = initialDataPoints
             
             await eventPublisher.publish(.connectionStateChanged)
             await eventPublisher.publish(.dataPointsChanged(keys: keys))
@@ -708,8 +673,12 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     }
     
     /// Some devices require an `updatedps` command to update data points
-    func updateDataPoints(indexes: [Int]) async throws -> Response {
-        try await sendAndRecieve(
+    func updateDataPoints(keys: [DataPointKey]) async throws -> Response {
+        let indexes = try keys.map {
+            try dataPointIndex(forKey: $0)
+        }
+        
+        return try await sendAndRecieve(
             command: .updatedps,
             data: .init(dpIds: indexes)
         )
@@ -736,19 +705,6 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             command: command,
             sequenceNumber: sequenceNumber,
             jsonData: jsonData
-        )
-    }
-    
-    @discardableResult
-    func setValue(_ value: any Codable, at index: Int) async throws -> Response {
-        try await setValues([index: value])
-    }
-    
-    @discardableResult
-    func setValues(_ values: [Int: any Codable]) async throws -> Response {
-        try await sendAndRecieve(
-            command: .control,
-            data: values
         )
     }
     
