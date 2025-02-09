@@ -23,8 +23,6 @@ public struct ConnectionSettings {
     /// If `nil`, don't send hearbeats
     let heartbeatInterval: Int?
     
-    let dataPointCacheTime: Int?
-    
     public init(
         timeout: Int = 1,
         retryLimit: Int = 5,
@@ -36,7 +34,6 @@ public struct ConnectionSettings {
         self.retryLimit = retryLimit
         self.retryDelay = retryDelay
         self.heartbeatInterval = heartbeatInterval
-        self.dataPointCacheTime = dataPointCacheTime
     }
 }
 
