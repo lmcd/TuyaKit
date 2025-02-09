@@ -95,7 +95,7 @@ public class DeviceGroup {
                 name: tuyaDevice.name,
                 address: address,
                 localKey: localKey,
-                version: .v3_3,
+                protocolVersion: .v3_3,
                 connectionSettings: connectionSettings
             )
             

@@ -328,7 +328,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     public let id: String
     
     /// The IP address
-    let address: String
+    public let address: String
     
     public var isConnected: Bool {
         if let nwConnection {
@@ -340,7 +340,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     }
     
     /// Device version, e.g. 3.1, 3.3, 3.4, 3.5
-    private let version: ProtocolVersion
+    private let protocolVersion: ProtocolVersion
     private var nwConnection: NWConnection?
     
     private let localKey: String
@@ -412,7 +412,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         name: String? = nil,
         address: String,
         localKey: String,
-        version: ProtocolVersion,
+        protocolVersion: ProtocolVersion,
         type: DeviceType = .default,
         connectionSettings: ConnectionSettings = .init(),
         logLevel: Logger.Level = .debug
@@ -422,13 +422,13 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         self.address = address
         self.localKey = localKey
         self.crypto = AESCrypto(key: localKey)
-        self.version = version
+        self.protocolVersion = protocolVersion
         self.deviceType = type
         self.connectionSettings = connectionSettings
         
         logger[metadataKey: "device-id"] = "\(id)"
         logger[metadataKey: "device-address"] = "\(address)"
-        logger[metadataKey: "device-version"] = "\(version.rawValue)"
+        logger[metadataKey: "device-version"] = "\(protocolVersion.rawValue)"
         
         logger.logLevel = logLevel
         
@@ -821,8 +821,8 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         let originalPayloadData = (length == 0) ? Data() : try reader.readData(count: length)
         var payloadData = originalPayloadData
         
-        if payloadData.starts(with: version.data) {
-            payloadData = originalPayloadData.advanced(by: version.protocolHeader.count)
+        if payloadData.starts(with: protocolVersion.data) {
+            payloadData = originalPayloadData.advanced(by: protocolVersion.protocolHeader.count)
         }
         
         let crc = try reader.readUInt32(.big)
@@ -981,7 +981,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         var payload = Data()
         var prefix: MessagePrefix = ._55AA
         
-        switch version {
+        switch protocolVersion {
         case .v3_1:
             if command == .control {
                 let PROTOCOL_VERSION_BYTES_31 = ""
@@ -998,7 +998,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             // NOTE: This is the only path that's tested so far
             
             if !command.skipsProtocolHeader {
-                payload.append(version.protocolHeader)
+                payload.append(protocolVersion.protocolHeader)
             }
             
             // Add payload (encrypted JSON data)
@@ -1009,7 +1009,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             useHMAC = true
             
             if !command.skipsProtocolHeader {
-                payload.append(version.protocolHeader)
+                payload.append(protocolVersion.protocolHeader)
             }
             
             payload.append(jsonData)
@@ -1019,7 +1019,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             prefix = ._6699
             
             if !command.skipsProtocolHeader {
-                payload.append(version.protocolHeader)
+                payload.append(protocolVersion.protocolHeader)
             }
             
             payload.append(jsonData)

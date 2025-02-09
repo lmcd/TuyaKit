@@ -309,7 +309,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
         name: String? = nil,
         address: String,
         localKey: String,
-        version: ProtocolVersion,
+        protocolVersion: ProtocolVersion,
         type: DeviceType = .default,
         connectionSettings: ConnectionSettings = .init(),
         logLevel: Logger.Level = .debug
@@ -319,13 +319,13 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
             name: name,
             address: address,
             localKey: localKey,
-            version: version,
+            protocolVersion: protocolVersion,
             type: type,
             connectionSettings: connectionSettings,
             logLevel: logLevel
         )
         
-        if version <= .v3_1 {
+        if protocolVersion <= .v3_1 {
             bulbType = .A
         }
         else {
