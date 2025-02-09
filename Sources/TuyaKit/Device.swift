@@ -310,8 +310,11 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     
     private(set) lazy var logger = Logger(label: label)
     
+    /// A name optionally supplied during initialisation to describe the device (e.g. Desk Lamp)
     private let customName: String?
     
+    /// The name of the device
+    /// If a name wasn't explicitely supplied during initialisation, then we infer a name based on the IP address
     public var name: String {
         customName ?? "Device \(address)"
     }
