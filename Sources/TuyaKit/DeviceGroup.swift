@@ -7,6 +7,18 @@
 
 import Foundation
 
+struct AnyDevice: Hashable {
+    static func == (lhs: AnyDevice, rhs: AnyDevice) -> Bool {
+        lhs.value.id == rhs.value.id
+    }
+    
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(value.id)
+    }
+    
+    var value: any Deviceable
+}
+
 public class DeviceGroup {
     struct TinyTuyaDevices: Codable {
         let timestamp: Date
@@ -16,10 +28,11 @@ public class DeviceGroup {
             enum CodingKeys: String, CodingKey {
                 case id
                 case name
+                case room
                 case address = "ip"
                 case localKey = "key"
-                case deviceType = "dev_type"
                 case version = "ver"
+                case type
             }
             
             enum Category: String {
@@ -38,10 +51,11 @@ public class DeviceGroup {
             
             let id: String
             let name: String?
+            let room: String?
             let address: String?
             let localKey: String?
-            let deviceType: DeviceType
             let version: ProtocolVersion
+            var type: String?
         }
     }
     
@@ -49,6 +63,7 @@ public class DeviceGroup {
         case notAFileURL
     }
     
+    public private(set) var roomDevices: [String: [any Deviceable]] = [:]
     public private(set) var devices: [any Deviceable] = []
     
     public init(devices: [any Deviceable] = []) {
@@ -80,6 +95,8 @@ public class DeviceGroup {
             from: data
         )
         
+        let deviceType: any Deviceable.Type
+        
         let devices: [any Deviceable] = tinyTuyaDevices.devices.compactMap { tuyaDevice in
             guard let address = tuyaDevice.address,
                   let localKey = tuyaDevice.localKey else {
@@ -90,14 +107,31 @@ public class DeviceGroup {
                 return nil
             }
             
-            let device = BulbDevice(
+            let deviceType: any Deviceable.Type
+            
+            if tuyaDevice.type == "Light" {
+                deviceType = BulbDevice.self
+            }
+            else {
+                deviceType = PlugSwitchDevice.self
+            }
+            
+            let device = deviceType.init(
                 id: tuyaDevice.id,
                 name: tuyaDevice.name,
                 address: address,
                 localKey: localKey,
-                protocolVersion: .v3_3,
-                connectionSettings: connectionSettings
+                protocolVersion: tuyaDevice.version,
+                connectionSettings: connectionSettings,
+                logLevel: .debug
             )
+            
+            do {
+                var devices = roomDevices[tuyaDevice.room!, default: []]
+                devices.append(device)
+                
+                roomDevices[tuyaDevice.room!] = devices
+            }
             
             return device
         }

@@ -7,6 +7,8 @@
 
 import Foundation
 
+import SwiftyJSON
+
 public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     public enum DataPointKey: Int, DataPointKeyable {
         case on = 1
@@ -26,6 +28,8 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
         case white
     }
     
+    let brightnessRange = 10...1000
+    
     public var isOn: Bool {
         get async throws {
             try await dataPoint(for: .on)
@@ -34,13 +38,13 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     
     /// Turn device on
     @discardableResult
-    public func turnOn() async throws -> Response {
+    public func turnOn() async throws -> JSON {
         try await setValue(true, for: .on)
     }
     
     /// Turn device off
     @discardableResult
-    public func turnOff() async throws -> Response {
+    public func turnOff() async throws -> JSON {
         try await setValue(false, for: .on)
     }
     
@@ -55,11 +59,19 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
         }
     }
     
+    public var minimumBightness: Double {
+        get async throws {
+            let minimumBightness: Int = try await dataPoint(for: .minimumBrightness)
+            
+            return Self.ilerp(minimumBightness, between: brightnessRange)
+        }
+    }
+    
     public var brightness: Double {
         get async throws {
-            let brightness = BulbDevice.tuyaValueToBrightness(try await dataPoint(for: .brightness))
+            let brightness: Int = try await dataPoint(for: .brightness)
             
-            return brightness
+            return Self.ilerp(brightness, between: brightnessRange)
         }
     }
     
@@ -76,19 +88,21 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     }
 
     @discardableResult
-    public func setBrightness(_ brightness: Double) async throws -> Response {
-        let tuyaValue = BulbDevice.brightnessToTuyaValue(brightness)
+    public func setBrightness(_ brightness: Double) async throws -> JSON {
+        let tuyaValue = Self.lerp(brightness, between: brightnessRange)
         
         return try await setValue(tuyaValue, for: .brightness)
     }
     
     @discardableResult
-    public func setMinimumBrightness(_ minimumBrightness: Double) async throws -> Response {
-        try await setValue(minimumBrightness, for: .minimumBrightness)
+    public func setMinimumBrightness(_ minimumBrightness: Double) async throws -> JSON {
+        let tuyaValue = Self.lerp(minimumBrightness, between: brightnessRange)
+        
+        return try await setValue(tuyaValue, for: .minimumBrightness)
     }
     
     @discardableResult
-    public func setLightKind(_ lightKind: LightKind) async throws -> Response {
+    public func setLightKind(_ lightKind: LightKind) async throws -> JSON {
         try await setValue(lightKind, for: .lightKind)
     }
 }

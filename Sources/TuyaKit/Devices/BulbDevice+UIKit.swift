@@ -28,7 +28,7 @@ extension Color {
         UIColor(red: r, green: g, blue: b, alpha: 1)
     }
     
-    init(uiColor: UIColor) {
+    public init(uiColor: UIColor) {
         self.init(r: components.red, g: components.green, b: components.blue)
     }
 }

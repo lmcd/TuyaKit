@@ -19,7 +19,7 @@ public struct Color: RawRepresentable {
     }
     
     public var hsv: (h: Double, s: Double, v: Double) {
-        Self.rgbToHsv(r: r, g: g, b: b)
+        Self.rgbToHSV(r: r, g: g, b: b)
     }
     
     var tuyaTypeAValue: String {
@@ -64,7 +64,7 @@ public struct Color: RawRepresentable {
     }
     
     public init(h: Double, s: Double, v: Double) {
-        let (r, g, b) = Self.hsvToRgb(h: h, s: s, v: v)
+        let (r, g, b) = Self.hsvToRGB(h: h, s: s, v: v)
         
         self.r = r
         self.g = g
@@ -115,7 +115,7 @@ public struct Color: RawRepresentable {
     }
     
     /// Convert red/green/blue to hue/saturation/value
-    public static func rgbToHsv(r: Double, g: Double, b: Double) -> (h: Double, s: Double, v: Double) {
+    public static func rgbToHSV(r: Double, g: Double, b: Double) -> (h: Double, s: Double, v: Double) {
         let cmax = max(r, g, b)
         let cmin = min(r, g, b)
         let diff = cmax - cmin
@@ -142,7 +142,7 @@ public struct Color: RawRepresentable {
     }
     
     /// Convert hue/saturation/value to red/green/blue
-    public static func hsvToRgb(h: Double, s: Double, v: Double) -> (r: Double, g: Double, b: Double) {
+    public static func hsvToRGB(h: Double, s: Double, v: Double) -> (r: Double, g: Double, b: Double) {
         let i = Int(h * 6)
         let f = h * 6 - Double(i)
         let p = v * (1 - s)
@@ -176,8 +176,26 @@ public struct Color: RawRepresentable {
     public static var hueRainbow: [Color] { [
         .red, .yellow, .green, .cyan, .blue, .pink, .red
     ] }
-    
+}
+
+extension Color {
     public static var warmWhite: [Color] { [
         .init(hex: 0xfed071), .init(hex: 0xd5effe)
     ] }
+    
+    public init(temperature: CGFloat) {
+        self = .warmWhite.first!.lerp(to: .warmWhite.last!, fraction: temperature)
+    }
+}
+
+extension Color {
+    public func lerp(to toColor: Color, fraction: CGFloat) -> Color {
+        let fraction = clamp(fraction, min: 0, max: 1)
+        
+        return Color(
+            r: r + (toColor.r - r) * fraction,
+            g: g + (toColor.g - g) * fraction,
+            b: b + (toColor.b - b) * fraction
+        )
+    }
 }

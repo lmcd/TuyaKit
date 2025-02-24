@@ -1,0 +1,135 @@
+//
+//  UDPListener.swift
+//  TuyaKit
+//
+//  Created by Lee McDermott on 12/02/2025.
+//
+
+import Foundation
+
+import AsyncAlgorithms
+import NIO
+import SwiftyJSON
+
+public struct DiscoveredDeviceConfiguration: Codable {
+    let address: String
+    let id: String
+    let version: ProtocolVersion
+}
+
+public actor DeviceDiscovery {
+    var ipAddress: String? {
+        guard let devices = try? System.enumerateDevices() else {
+            return nil
+        }
+        
+        let validNames = [
+            // WiFi
+            "en0",
+            
+            // Wired
+            "en2", "en3", "en4",
+        ]
+        
+        let ipAddresses = devices.filter {
+            validNames.contains($0.name)
+        }.compactMap { device -> String? in
+            device.address?.ipAddress
+        }.filter {
+            // Filter IPv4 address
+            $0.contains(".")
+        }
+
+        return ipAddresses.first
+    }
+
+    
+    public init() {}
+    
+    func makeDeviceDiscoveryMessageData() throws -> Data {
+        let data = [
+            "from": "app",
+            "ip": ipAddress!
+        ]
+        
+        let message = Message(
+            sequenceNumber: 0,
+            command: .requestDeviceInfo,
+            data: try JSON(data).rawData()
+        )
+        
+        let coder = MessageCoder.makeUDPMessageCoder(protocolVersion: .v3_5)
+        let messageData = try coder.encodeMessage(message: message)
+        
+        return messageData
+    }
+
+    private let udp6667 = UDP(eventLoopGroup: eventLoopGroup)
+    private let udp7000 = UDP(eventLoopGroup: eventLoopGroup)
+    
+    public func discoverDevices(timeout: TimeInterval = 10) async throws -> AsyncStream<DiscoveredDeviceConfiguration> {
+        let host = "0.0.0.0"
+        
+        try await udp6667.connect(host: host, port: 6667)
+        try await udp7000.connect(host: host, port: 7000)
+        
+        try await udp7000.sendMessage(makeDeviceDiscoveryMessageData())
+        
+        let recieveStream6667 = try await udp6667.receiveStream()
+        let recieveStream7000 = try await udp7000.receiveStream()
+        
+        let mergedStream = merge(recieveStream6667, recieveStream7000)
+        
+        return AsyncStream { continuation in
+            Task {
+                do {
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        // Timeout task that throws an error if the time runs out
+                        group.addTask {
+                            try await Task.sleep(for: .seconds(timeout))
+                            continuation.finish()
+                        }
+                        
+                        // Task to consume items from the stream
+                        group.addTask {
+                            for try await data in mergedStream {
+                                guard let message = MessageCoder.decodeUDPMessage(from: data),
+                                      let json = try? message.json else {
+                                    continue
+                                }
+                                
+                                let ipAddress = json["ip"].stringValue
+                                let id = json["gwId"].stringValue
+                                let versionString = json["version"].stringValue
+                                
+                                guard let protocolVersion = ProtocolVersion(rawValue: versionString) else {
+                                    continue
+                                }
+                                
+                                let configuration = DiscoveredDeviceConfiguration(
+                                    address: ipAddress,
+                                    id: id,
+                                    version: protocolVersion
+                                )
+                                
+                                continuation.yield(configuration)
+                            }
+                        }
+                        
+                        // Wait for the first task to complete
+                        try await group.next()
+                        
+                        // Cancel the remaining task(s)
+                        group.cancelAll()
+                    }
+                }
+                catch {
+                    
+                }
+                
+                await udp6667.close()
+                await udp7000.close()
+            }
+        }
+    }
+}

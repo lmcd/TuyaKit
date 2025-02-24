@@ -7,6 +7,8 @@
 
 import Foundation
 
+import SwiftyJSON
+
 public class PlugSwitchDevice: Device<PlugSwitchDevice.DataPointKey> {
     public enum DataPointKey: Int, DataPointKeyable {
         case on = 1
@@ -38,5 +40,37 @@ public class PlugSwitchDevice: Device<PlugSwitchDevice.DataPointKey> {
         get async throws {
             try await dataPoint(for: .voltage)
         }
+    }
+    
+    public var isOn: Bool {
+        get async throws {
+            try await dataPoint(for: .on)
+        }
+    }
+    
+    /// Turn device on
+    @discardableResult
+    public func turnOn() async throws -> JSON {
+        try await setValue(true, for: .on)
+    }
+    
+    /// Turn device off
+    @discardableResult
+    public func turnOff() async throws -> JSON {
+        try await setValue(false, for: .on)
+    }
+    
+    @discardableResult
+    public func toggleSwitch() async throws -> Bool {
+        let isOn = try await isOn
+
+        if isOn {
+            try await turnOff()
+        }
+        else {
+            try await turnOn()
+        }
+        
+        return !isOn
     }
 }

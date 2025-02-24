@@ -5,12 +5,13 @@
 //  Created by Lee McDermott on 25/01/2025.
 //
 
-import CryptoKit
 import Foundation
-import Network
 
-import BytesParser
+import CryptoSwift
+import Lerp
 import Logging
+import NIO
+import SwiftyJSON
 
 public struct ConnectionSettings {
     /// The number of seconds that TCP waits before timing out its handshake.
@@ -25,8 +26,8 @@ public struct ConnectionSettings {
     
     public init(
         timeout: Int = 1,
-        retryLimit: Int = 5,
-        retryDelay: Int? = 0,
+        retryLimit: Int = 1,
+        retryDelay: Int? = 1,
         heartbeatInterval: Int? = 3,
         dataPointCacheTime: Int? = nil
     ) {
@@ -37,231 +38,10 @@ public struct ConnectionSettings {
     }
 }
 
-public enum ProtocolVersion: String, Codable, Comparable {
-    /// Work in progress
-    case v3_1 = "3.1"
-    /// 3.3 protocol is fully implemented
-    case v3_3 = "3.3"
-    /// Work in progress
-    case v3_4 = "3.4"
-    /// Work in progress
-    case v3_5 = "3.5"
-    
-    public static func <(lhs: Self, rhs: Self) -> Bool {
-        lhs.number < rhs.number
-    }
-    
-    var number: Double {
-        switch self {
-        case .v3_1: 3.1
-        case .v3_3: 3.3
-        case .v3_4: 3.4
-        case .v3_5: 3.5
-        }
-    }
-    
-    /// The version ascii string just converted to `Data`
-    var data: Data {
-        rawValue.data(using: .ascii)!
-    }
-    
-    /// Version string + 12 zero bytes
-    var protocolHeader: Data {
-        data + Data(repeating: 0, count: 12)
-    }
-}
-
-public enum Command: UInt32 {
-    // See here: https://github.com/tuya/tuya-iotos-embeded-sdk-wifi-ble-bk7231n/blob/master/sdk/include/lan_protocol.h
-    
-    // On 3.3 devices, I have only witnessed 7, 8, 9 and 10 occuring through regular use
-    
-    case apConfig         = 1  // FRM_TP_CFG_WF. Only used for ap 3.0 network config
-    case active           = 2  // FRM_TP_ACTV
-    case sessKeyNegStart  = 3  // FRM_SECURITY_TYPE3
-    case sessKeyNegResp   = 4  // FRM_SECURITY_TYPE4
-    case sessKeyNegFinish = 5  // FRM_SECURITY_TYPE5
-    case unbind           = 6  // FRM_TP_UNBIND_DEV
-    case control          = 7  // FRM_TP_CMD
-    case status           = 8  // FRM_TP_STAT_REPORT
-    case heartbeat        = 9  // FRM_TP_HB
-    case dpQuery          = 10 // FRM_QUERY_STAT
-    case queryWifi        = 11 // FRM_SSID_QUERY
-    case tokenBind        = 12 // FRM_USER_BIND_REQ
-    case controlNew       = 13 // FRM_TP_NEW_CMD
-    case enableWifi       = 14 // FRM_ADD_SUB_DEV_CMD
-    case wifiInfo         = 15 // FRM_CFG_WIFI_INFO
-    case dpQueryNew       = 16 // FRM_QUERY_STAT_NEW
-    case sceneExecute     = 17 // FRM_SCENE_EXEC
-    case updatedps        = 18 // FRM_LAN_QUERY_DP
-    case apConfigNew      = 20 // FRM_AP_CFG_WF_V40
-    case boardcastLPV34   = 35 // FR_TYPE_BOARDCAST_LPV34
-    case lanExtStream     = 64 // FRM_LAN_EXT_STREAM
-}
-
-extension Command {
-    var skipsProtocolHeader: Bool {
-        switch self {
-        case .dpQuery,
-             .dpQueryNew,
-             .updatedps,
-             .heartbeat,
-             .sessKeyNegStart,
-             .sessKeyNegResp,
-             .sessKeyNegFinish,
-             .lanExtStream:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    /// Tuya devices don't provide a response for some commands
-    var expectsResponse: Bool {
-        switch self {
-        case .heartbeat:
-            return false
-        default:
-            return true
-        }
-    }
-    
-    func payloadType(forDeviceType deviceType: DeviceType) -> TuyaPayload.Type {
-        let payloads: any DevicePayloads
-        
-        switch deviceType {
-        case .default:
-            payloads = DefaultDevicePayloads()
-        case .zigbee:
-            payloads = ZigbeeDevicePayloads()
-        default:
-            fatalError("Other device payload sets aren't implemented yet")
-        }
-
-        switch self {
-        case .apConfig:
-            return payloads.apConfig
-        case .control:
-            return payloads.control
-        case .heartbeat:
-            return payloads.heartbeat
-        case .status:
-            return payloads.status
-        case .dpQuery:
-            return payloads.dpQuery
-        case .updatedps:
-            return payloads.updateDPS
-        default:
-            fatalError("Payload for command not setup yet")
-        }
-    }
-}
-
-public enum DeviceType: String, Codable {
-    case `default`
-    case device22
-    case v3_4
-    case v3_5
-    case gateway
-    case gateway_v3_4
-    case gateway_v3_5
-    case zigbee
-    case zigbee_v3_4
-    case zigbee_v3_5
-}
-
-public actor StreamPublisher<T> {
-    private var observers: [(T) -> Void] = []
-    
-    public func subscribe() -> AsyncStream<T> {
-        AsyncStream { continuation in
-            observers.append { value in
-                continuation.yield(value)
-            }
-        }
-    }
-    
-    public func publish(_ value: T) {
-        for observer in observers {
-            observer(value)
-        }
-    }
-}
+let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 4)
 
 public class Device<DataPointKey: DataPointKeyable>: Deviceable {
-    public static func == (lhs: Device, rhs: Device) -> Bool {
-        lhs.id == rhs.id
-    }
-    
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-    }
-
-    public enum Error: LocalizedError {
-        case invalidJSON
-        case invalidCRC
-        case connectionFailed(error: Swift.Error)
-        case nilResponse
-        case recieveTimeout
-        case invalidPayloadPrefix
-        case invalidPayloadSuffix
-        case payloadTooSmall(minimumPayloadSize: Int, actualSize: Int)
-        case payloadCommandNotRecognised(commandNumber: UInt32)
-        case deviceTypeError
-        case dataPointNotFound
-        case couldNotCastDataPointToType
-        case deviceDeninitalised
-        case sequenceNumberReRequested
-        
-        public var errorDescription: String? {
-            switch self {
-            case .invalidJSON:
-                return "Invalid JSON Response from Device"
-            case .invalidCRC:
-                return "Invalid CRC"
-            case .connectionFailed(let error):
-                return "Connection to device failed: \(error)"
-            case .recieveTimeout:
-                return "Timed out waiting for a response from the server"
-            case .nilResponse:
-                return "The Device sent an empty response"
-            case .invalidPayloadPrefix:
-                return "Unexpected payload prefix from Device"
-            case .invalidPayloadSuffix:
-                return "Unexpected payload suffix from Device"
-            case .payloadTooSmall(let minimumPayloadSize, let actualSize):
-                return "Payload must be larger than \(minimumPayloadSize) bytes. Got \(actualSize) butes"
-            case .payloadCommandNotRecognised(let commandNumber):
-                return "Recieved a command number (\(commandNumber)) that was not recognised"
-            case .deviceTypeError:
-                return "Device22 Detected: Retry Command"
-            case .dataPointNotFound:
-                return "Data point not found"
-            case .couldNotCastDataPointToType:
-                return "Could not cast data point to type"
-            case .deviceDeninitalised:
-                return "Device was deninitialised"
-            case .sequenceNumberReRequested:
-                return "A message was sent with a previously used sequence number that wasn't fulfilled"
-            }
-        }
-    }
-    
-    struct Message {
-        struct Header {
-            let prefix: MessagePrefix
-            let sequenceNumber: UInt32
-            let command: Command
-            let payloadLength: Int
-        }
-        
-        let header: Header
-        let returnCode: UInt32?
-        let response: Response
-        let crc: UInt32
-    }
-    
-    public typealias Response = [String: Any]
+    public typealias Subscriber = TuyaKit.Subscriber<Event>
     
     enum IncomingPorts: UInt16 {
         /// TCP: Used by this library
@@ -280,29 +60,10 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         case tuyaCloudMQTT = 8883
     }
     
-    enum MessagePrefix: UInt32 {
-        case _55AA = 0x000055AA
-        case _6699 = 0x00006699
-        
-        var suffix: UInt32 {
-            switch self {
-            case ._55AA: 0x0000AA55
-            case ._6699: 0x00009966
-            }
-        }
-        
-        var headerSize: Int {
-            switch self {
-            case ._55AA: 16
-            case ._6699: 18
-            }
-        }
-    }
-    
-    enum MessageMatchStrategy: Hashable {
-        case sequenceNumber(sequenceNumber: Int)
-        case sequenceNumberAndCommand(sequenceNumber: Int, command: Command)
-        case command(command: Command)
+    public enum Event: Sendable {
+        case connectionStateChanged(isConnected: Bool)
+        case dataPointsChanged(keys: Set<DataPointKey>)
+        case heartbeat
     }
     
     /// Label in reverse domain name format to represent the logger and dispatch queue
@@ -321,8 +82,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     
     /// A dictionary of Swift concurrency continuations, mapped by message sequence number
     /// `send` waits on these continuations for a response tagged with a given sequence number
-//    private var responseContinuations: [MessageMatchStrategy: CheckedContinuation<Response, Swift.Error>] = [:]
-    private var responseContinuations: [UInt32: CheckedContinuation<Response, Swift.Error>] = [:]
+    private var responseContinuations: [Command: CheckedContinuation<Message, Swift.Error>] = [:]
     
     /// A unique ID associated with the device
     public let id: String
@@ -331,63 +91,55 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     public let address: String
     
     public var isConnected: Bool {
-        if let nwConnection {
-            return nwConnection.state == .ready
-        }
-        else {
-            return false
+        get async {
+            await connection?.isConnected ?? false
         }
     }
     
     /// Device version, e.g. 3.1, 3.3, 3.4, 3.5
-    private let protocolVersion: ProtocolVersion
-    private var nwConnection: NWConnection?
+    public let protocolVersion: ProtocolVersion
+    private var connection: Connection?
     
-    private let localKey: String
-    /// Used to encrypt/decrypt messages using the device's `localKey` as the key
-    private let crypto: AESCrypto
+    /// The local key specificed when initialising the device
+    private let originalLocalKey: [UInt8]
+    
+    /// Either `originalLocalKey` for older devices, or a new, negotiated key for newer devices
+    private var sessionKey: [UInt8] {
+        messageCoder.sessionKey
+    }
     
     /// An incrementing number attached to each outgoing message
-    private var sequenceNumber: UInt32 = 1
-    
-    /// Different device types have different message formats
-    private var deviceType: DeviceType = .default
+    private var currentSequenceNumber: UInt32 = 1
     
     private let connectionSettings: ConnectionSettings
     
-    /// The queue that the `NWConnection` runs on
-    private lazy var queue = DispatchQueue(label: label, qos: .background)
+    /// Used to encode/decode `Message`s
+    private var messageCoder: MessageCoder
     
     /// Used to encode outgoing messages
-    /// Incoming messages use `JSONSerialization` instead
-    private let jsonEncoder = JSONEncoder()
+    /// Incoming messages use `SwiftyJSON` instead
+    private let jsonEncoder = {
+        let jsonEncoder = JSONEncoder()
+        
+        // Devices don't seem to care about the order of keys, but keep the keys sorted for predictable testing
+//        jsonEncoder.outputFormatting = .sortedKeys
+        
+        return jsonEncoder
+    }()
     
     /// A long-running task that sends a heartbeat message at a regular interval
     private var heartbeatTask: Task<Void, Never>?
     
-    public enum Event {
-        case connectionStateChanged
-        case dataPointsChanged(keys: Set<DataPointKey>)
-    }
+    private var connectionTask: Task<Connection, Swift.Error>?
     
-    public var eventPublisher = StreamPublisher<Event>()
+    public let eventPublisher = StreamPublisher<Event>()
 
     /// Like `knownDataPointIndexes`, but mapped to named keys
     public var knownDataPointKeys: Set<DataPointKey> {
         get async throws {
-            if let cachedKnownDataPointKeys {
-                return cachedKnownDataPointKeys
-            }
-            
-            let dataPointKeys = Set(try await dataPoints.keys)
-            
-            cachedKnownDataPointKeys = dataPointKeys
-            
-            return dataPointKeys
+            Set(try await dataPoints.keys)
         }
     }
-    
-    private var cachedKnownDataPointKeys: Set<DataPointKey>?
     
     /// Retrieve live data points from the device and map them to named keys
     public var dataPoints: [DataPointKey: Any] {
@@ -396,8 +148,9 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
                 return cachedDataPoints
             }
             
-            let response = try await sendAndRecieve(command: .dpQuery)
-            let dataPoints = responseToDataPoints(response)
+            let json = try await sendAndRecieve(command: .dpQuery).json
+            
+            let dataPoints = jsonToDataPoints(json, command: .dpQuery)
             
             cachedDataPoints = dataPoints
             
@@ -405,26 +158,26 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
     }
     
+    /// TuyaKit keeps data points fully in sync with the device
+    /// Thia is where they're stored
     private var cachedDataPoints: [DataPointKey: Any] = [:]
     
-    public init(
+    required public init(
         id: String,
         name: String? = nil,
         address: String,
         localKey: String,
         protocolVersion: ProtocolVersion,
-        type: DeviceType = .default,
         connectionSettings: ConnectionSettings = .init(),
         logLevel: Logger.Level = .debug
     ) {
         self.id = id
         self.customName = name
         self.address = address
-        self.localKey = localKey
-        self.crypto = AESCrypto(key: localKey)
+        self.originalLocalKey = localKey.bytes
         self.protocolVersion = protocolVersion
-        self.deviceType = type
         self.connectionSettings = connectionSettings
+        self.messageCoder = .init(sessionKey: localKey.bytes, protocolVersion: protocolVersion)
         
         logger[metadataKey: "device-id"] = "\(id)"
         logger[metadataKey: "device-address"] = "\(address)"
@@ -439,23 +192,12 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         heartbeatTask?.cancel()
 
         for (_, continuation) in responseContinuations {
-            continuation.resume(throwing: Error.deviceDeninitalised)
+            continuation.resume(throwing: Error.deviceDeninitalized)
         }
     }
     
-//    public var product: Response {
-//        get async throws {
-//            try await sendAndRecieve(command: .apConfigNew)
-//        }
-//    }
-    
     @discardableResult
-    public func setValue(_ value: any Codable, for key: DataPointKey) async throws -> Response {
-        try await setValues([key: value])
-    }
-    
-    @discardableResult
-    public func setValues(_ values: [DataPointKey: any Codable]) async throws -> Response {
+    public func setValues(_ values: [DataPointKey: any Codable]) async throws -> JSON {
         var indexedValues: [Int: any Codable] = [:]
         
         for (key, value) in values {
@@ -466,7 +208,12 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         return try await sendAndRecieve(
             command: .control,
             data: indexedValues
-        )
+        ).json
+    }
+    
+    @discardableResult
+    public func setValue(_ value: any Codable, for key: DataPointKey) async throws -> JSON {
+        try await setValues([key: value])
     }
 
     public func dataPoint<T>(for key: DataPointKey) async throws -> T {
@@ -504,30 +251,42 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     
     func restartHeartbeatTask() {
         heartbeatTask?.cancel()
+        heartbeatTask = nil
         
         if let heartbeatInterval = connectionSettings.heartbeatInterval {
             heartbeatTask = Task {
                 while !Task.isCancelled {
                     do {
-                        try await Task.sleep(for: .seconds(heartbeatInterval))
-                        try Task.checkCancellation()
-                        try await sendHeartbeat()
+                        // TODO: remove?
+                        try await Task.sleep(for: .milliseconds(250))
                         
-                        logger.debug("Heartbeat!")
+                        do {
+                            try await sendHeartbeat()
+                        }
+                        catch {
+                            await throwAllResponseContinuations(error)
+//                            await connection?.socket.close()
+                            
+                            throw error
+                        }
+                        
+                        logger.debug("♥️ Heartbeat")
+                        await eventPublisher.publish(.heartbeat)
+                        
+                        try Task.checkCancellation()
+                        
+                        try? await Task.sleep(for: .seconds(heartbeatInterval))
                     }
                     catch {
-                        logger.error("Failed to send heartbeat: \(error.localizedDescription)")
+                        logger.error("⚠️ Heartbeat Failed. \(error.localizedDescription)")
                     }
                 }
             }
         }
-        else {
-            heartbeatTask = nil
-        }
     }
     
     /// Reset list of response continuations, and resume every continuation in the old list with an error
-    func throwAllResponseContinuations(_ error: Swift.Error) async {
+    private func throwAllResponseContinuations(_ error: Swift.Error) async {
         let continuations = responseContinuations
         responseContinuations = [:]
         
@@ -536,8 +295,14 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
     }
     
-    func responseToDataPoints(_ response: Response) -> [DataPointKey: Any] {
-        guard let jsonDataPoints = response["dps"] as? Response else {
+    private func jsonToDataPoints(_ json: JSON, command: Command) -> [DataPointKey: Any] {
+        var paths = ["dps"]
+        
+        if protocolVersion >= .v3_4 && command == .status {
+            paths.insert("data", at: 0)
+        }
+        
+        guard let jsonDataPoints = json[paths].dictionaryObject else {
             return [:]
         }
         
@@ -554,376 +319,343 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         
         return dataPoints
     }
+
+    func negotiateSessionKey(on connection: Connection) async throws -> [UInt8] {
+        /// Not-so-random random key
+        let localNonce = "0123456789abcdef".bytes
+
+        let startMessage = Message(
+            sequenceNumber: 1,
+            command: .sessionKeyNegStart,
+            data: Data(localNonce)
+        )
+        let startMessageData = try messageCoder.encodeMessage(message: startMessage)
+        
+        try await connection.sendMessage(startMessageData)
+        
+        let responseMessageData = try await connection.receiveMessage()
+        
+        let responseMessage = try messageCoder.decodeMessage(from: responseMessageData, isReturningMessage: true)
+        
+        guard responseMessage.data.count >= 48 else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        guard responseMessage.command == .sessionKeyNegResponse else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        var payloadData = responseMessage.data
+            
+        if protocolVersion == .v3_4 {
+            let cipher = try AES(
+                key: sessionKey,
+                blockMode: ECB(),
+                padding: .pkcs7
+            )
+            
+            payloadData = Data(try cipher.decrypt(payloadData.bytes))
+        }
+        
+        let remoteNonce = payloadData.prefix(16).bytes
+        
+        let recievedDigest = payloadData[16..<48].bytes
+
+        let localNonceDigest = try {
+            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(localNonce)
+        }()
+        
+        guard localNonceDigest == recievedDigest else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        let remoteNonceDigest = try {
+            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(remoteNonce)
+        }()
+        
+        let finishMessage = Message(
+            sequenceNumber: 2,
+            command: .sessionKeyNegFinish,
+            data: Data(remoteNonceDigest)
+        )
+        let finishMessageData = try messageCoder.encodeMessage(message: finishMessage)
+        
+        try await connection.sendMessage(finishMessageData)
+        
+        return try messageCoder.generateSessionKey(
+            localNonce: Data(localNonce),
+            remoteNonce: Data(remoteNonce)
+        )
+    }
     
-    func connect(retryCount: Int = 0) async throws -> NWConnection {
-        if let nwConnection {
-            switch nwConnection.state {
-            case .setup, .preparing, .ready:
-                return nwConnection
-            default:
-                break
+    func connect(retryCount: Int = 0) async throws -> Connection {
+        if let connection = try? await connectionTask?.value {
+            if await connection.isConnected {
+                return connection
             }
         }
         
-        do {
-            let endpoint = NWEndpoint.hostPort(
-                host: .init(address),
-                port: .init(integerLiteral: IncomingPorts.lanControl.rawValue)
-            )
+        logger.log(level: .info, "Starting new connect()")
+        
+        connection = nil
+        connectionTask = nil
+        
+        // Reset session key
+        messageCoder.sessionKey = originalLocalKey
+        // Reset sequence number
+        currentSequenceNumber = 1
+        // Reset cached data points
+        cachedDataPoints = [:]
+        
+        let connectionTask = Task {
+            var connection = Connection(eventLoopGroup: eventLoopGroup)
             
-            let parameters = {
-                let options = NWProtocolTCP.Options()
-                options.connectionTimeout = connectionSettings.timeout
+            var currentTryCount = 1
+            
+            while true {
+                logger.log(level: .debug, "🟡 Connecting (attempt \(currentTryCount))")
                 
-                return NWParameters(tls: nil, tcp: options)
-            }()
-            
-            let nwConnection = NWConnection(to: endpoint, using: parameters)
-            
-            do {
-                try await nwConnection.connect(queue: queue)
-            }
-            catch {
-                throw Error.connectionFailed(error: error)
-            }
-            
-            if retryCount > 0 {
-                logger.log(level: .debug, "Connected! Retry count: \(retryCount)")
-            }
-            else {
-                logger.log(level: .debug, "Connected!")
-            }
-            
-            self.nwConnection = nwConnection
-            
-            Task {
-                while nwConnection.state == .ready {
-                    do {
-                        guard let data = try await nwConnection.recieve() else {
-                            throw Error.nilResponse
+                do {
+                    try await connection.connect(host: address, port: Int(IncomingPorts.lanControl.rawValue))
+                    break
+                }
+                catch {
+                    if currentTryCount >= connectionSettings.retryLimit {
+                        logger.log(level: .debug, "🔴 Connecting failed. \(error.localizedDescription)")
+                        throw Error.connectionFailed(error: error)
+                    }
+                    else {
+                        if let retryDelay = connectionSettings.retryDelay {
+                            try await Task.sleep(for: .seconds(retryDelay))
                         }
                         
-                        let message = try decodeMessage(from: data)
-                        let sequenceNumber = message.header.sequenceNumber
+                        currentTryCount += 1
+                    }
+                }
+            }
+            
+            logger.log(level: .debug, "🟢 Connected")
+            
+            if protocolVersion >= .v3_4 {
+                messageCoder.sessionKey = try await negotiateSessionKey(on: connection)
+                
+                logger.log(level: .debug, "🔑 Negotiated session key")
+                
+                // Device will only respond if the sequence number starts from 3
+                currentSequenceNumber = 3
+            }
+            
+            let command: Command = .dpQuery
+            
+            try await send(command: command, on: connection)
+            logger.log(level: .debug, "Sent initial `dpQuery`")
+            
+            let dataPointsMessageData = try await connection.receiveMessage()
+            
+            logger.log(level: .debug, "Recieved `dpQuery` response")
+            
+            let responseMessage = try? messageCoder.decodeMessage(
+                from: dataPointsMessageData,
+                isReturningMessage: true
+            )
+            
+            logger.log(level: .debug, "Decoded `dpQuery` message")
+            
+            var events: [Event] = []
+            
+            if let responseMessage {
+                let initialDataPoints = jsonToDataPoints(try responseMessage.json, command: command)
+                
+                let keys = Set(initialDataPoints.keys)
+                
+                cachedDataPoints = initialDataPoints
+                
+                logger.log(level: .debug, "Publishing event")
+                
+                events.append(.dataPointsChanged(keys: keys))
+            }
+            else {
+                // For some devices, if the device has *just* been powered on, a `.dpQuery` message will return 'json obj data unvalid'
+                // The SmartLife encounters this too, and just ignores, continuing the connection. Lets do the same
+                
+                logger.log(level: .debug, "⚠️ Failed to get initial data points")
+            }
+            
+            self.connection = connection
+            
+            logger.log(level: .debug, "✅ Device fully ready")
+            
+            events.insert(.connectionStateChanged(isConnected: true), at: 0)
+            
+            for event in events {
+                await eventPublisher.publish(event)
+            }
+            
+            Task {
+                let recieveStream = try await connection.receiveStream()
+                
+                do {
+                    for try await data in recieveStream {
+                        let message = try messageCoder.decodeMessage(from: data, isReturningMessage: true)
                         
-                        /// Tuya devices sometimes send a sequence number of `0` when it's pushing status updates that aren't associated with an outgoing message
-                        /// Heartbeats come back with a `0` sequence number too
-                        if sequenceNumber == 0 {
-                            let updatedDataPoints = responseToDataPoints(message.response)
+                        if message.command == .status {
+                            let updatedDataPoints = jsonToDataPoints(try message.json, command: message.command)
                             let keys = Set(updatedDataPoints.keys)
+                            
+                            logger.log(level: .debug, "🚦 Recieved status. Keys changed: \(keys).")
                             
                             if !keys.isEmpty {
                                 cachedDataPoints.merge(updatedDataPoints) { (_, new) in new }
                                 await eventPublisher.publish(.dataPointsChanged(keys: keys))
                             }
                         }
-                        else if let continuation = responseContinuations.removeValue(forKey: sequenceNumber) {
-                            
-                            let response: Response = message.response
-                            
-                            continuation.resume(returning: response)
-                        }
                         else {
-                            // TODO: throw error that response wasn't associated with an outgoing message
+                            let sequenceNumber = message.sequenceNumber
+                            
+                            /// On 3.3, devices send a sequence number of `0` when pushing status updates that aren't associated with an outgoing message
+                            /// On 3.3, heartbeats come back with a `0` sequence number too
+                            if sequenceNumber == 0 {}
+                            
+                            // TODO: Weird crash here
+                            if let continuation = responseContinuations.removeValue(forKey: message.command) {
+                                continuation.resume(returning: message)
+                            }
+                            else {
+                                // TODO: throw error that response wasn't associated with an outgoing message?
+                            }
                         }
                     }
-                    catch {
-                        await throwAllResponseContinuations(error)
-                    }
                 }
-                
-                await eventPublisher.publish(.connectionStateChanged)
-            }
-            
-            let initialDataPoints = try await dataPoints
-            let keys = Set(initialDataPoints.keys)
-            
-            cachedDataPoints = initialDataPoints
-            
-            await eventPublisher.publish(.connectionStateChanged)
-            await eventPublisher.publish(.dataPointsChanged(keys: keys))
-            
-            return nwConnection
-        }
-        catch {
-            if let error = error as? Error,
-               case .connectionFailed = error,
-               retryCount < connectionSettings.retryLimit {
-                logger.log(level: .debug, "Connection failed. Retrying… Retry count: \(retryCount)")
-                
-                if let retryDelay = connectionSettings.retryDelay {
-                    logger.log(level: .debug, "Waiting \(retryDelay) seconds…")
-                    
-                    try await Task.sleep(for: .seconds(retryDelay))
+                catch {
+                    await throwAllResponseContinuations(error)
+                    await eventPublisher.publish(.connectionStateChanged(isConnected: false))
                 }
-                
-                return try await connect(retryCount: retryCount + 1)
             }
-            else {
-                logger.log(level: .debug, "Connection failed. Retry count: \(retryCount). \(error)")
-                
-                throw error
-            }
+            
+            return connection
         }
+        
+        self.connectionTask = connectionTask
+
+        return try await connectionTask.value
     }
     
     func disconnect(with error: Swift.Error? = nil) {
-        nwConnection?.cancel()
-        nwConnection = nil
+        connectionTask?.cancel()
+        connectionTask = nil
     }
     
-    /// Some devices require an `updatedps` command to update data points
-    func updateDataPoints(keys: [DataPointKey]) async throws -> Response {
+    /// Some devices require an `updateDPs` command to update data points
+    func updateDataPoints(keys: [DataPointKey]) async throws -> JSON {
         let indexes = try keys.map {
             try dataPointIndex(forKey: $0)
         }
         
         return try await sendAndRecieve(
-            command: .updatedps,
+            command: .updateDPs,
             data: .init(dpIds: indexes)
-        )
+        ).json
     }
     
     /// Send heartbeat to keep connection alive
     func sendHeartbeat() async throws {
-        try await send(command: .heartbeat)
+        try await sendAndRecieve(command: .heartbeat)
+    }
+    
+    func payloadType(forCommand command: Command) -> TuyaPayload.Type? {
+        var payloads = DefaultDevicePayloads()
+        
+        func mergePayloads(from newPayloads: DevicePayloads) {
+            payloads.apConfig  = newPayloads.apConfig  ?? payloads.apConfig
+            payloads.control   = newPayloads.control   ?? payloads.control
+            payloads.dpQuery   = newPayloads.dpQuery   ?? payloads.dpQuery
+            payloads.heartbeat = newPayloads.heartbeat ?? payloads.heartbeat
+            payloads.status    = newPayloads.status    ?? payloads.status
+            payloads.updateDPs = newPayloads.updateDPs ?? payloads.updateDPs
+        }
+        
+        let isZigbee = false
+        
+        if isZigbee {
+            mergePayloads(from: ZigbeeDevicePayloads())
+        }
+        
+        if isZigbee && (protocolVersion >= .v3_4) {
+            mergePayloads(from: ZigbeeV3_5DevicePayloads())
+        }
+        
+        if protocolVersion >= .v3_4 {
+            mergePayloads(from: V3_5DevicePayloads())
+        }
+        
+        switch command {
+        case .apConfig:
+            return payloads.apConfig
+        case .control, .controlNew:
+            return payloads.control
+        case .heartbeat:
+            return payloads.heartbeat
+        case .status:
+            return payloads.status
+        case .dpQuery, .dpQueryNew:
+            return payloads.dpQuery
+        case .updateDPs:
+            return payloads.updateDPs
+        default:
+            return nil
+        }
     }
     
     /// Generate payload data for commands
-    func generatePayload(command: Command, sequenceNumber: UInt32, data: CommandData? = nil) throws -> Data {
-        let jsonPayload = command.payloadType(forDeviceType: deviceType).init(
+    func generatePayload(command: Command, data: CommandData? = nil) throws -> (Command?, Data) {
+        guard let payloadType = payloadType(forCommand: command) else {
+            throw Error.noPayloadTypeAvailable
+        }
+        
+        let jsonPayload = payloadType.init(
             deviceID: id,
             dps: data
         )
+        let commandOverride = jsonPayload.commandOverride
         
         let jsonData = try jsonEncoder.encode(jsonPayload)
-        let jsonString = String(data: jsonData, encoding: .utf8)!
-        
-        logger.log(level: .debug, "Generated JSON: \(jsonString)")
-        
-        return try formatMessage(
-            command: command,
-            sequenceNumber: sequenceNumber,
-            jsonData: jsonData
-        )
-    }
-    
-//    private func encodeHeader(_ header: Message.Header) -> Data {
-//        
-//    }
-    
-    /// Parse message header from 16/18 bytes of data
-    private func decodeHeader(from data: Data) throws -> Message.Header {
-        // ┌─────────────────────────┐
-        // │ 0x000055AA       HEADER │ 16 bytes total
-        // ├─────────────────────────┤
-        // │ Prefix       →  4 bytes │ 0x000055AA
-        // │ Seq Number   →  4 bytes │
-        // │ Command      →  4 bytes │ Maps to Command
-        // │ Length       →  4 bytes │ Length of everything after the header
-        // └─────────────────────────┘
-        // or
-        // ┌─────────────────────────┐
-        // │ 0x00006699       HEADER │ 18 bytes total
-        // ├─────────────────────────┤
-        // │ Prefix       →  4 bytes │ 0x00006699
-        // │ Unknown      →  2 bytes │
-        // │ Seq Number   →  4 bytes │
-        // │ Command      →  4 bytes │ Maps to Command
-        // │ Length       →  4 bytes │ Length of everything after the header
-        // └─────────────────────────┘
-        
-        let reader = BytesReader(data: data)
-        
-        let prefix: MessagePrefix = try reader.readUInt32(.big)
 
-        if prefix == ._6699 {
-            // Read unknown 2 bytes
-            _ = try reader.readUInt16(.big)
-        }
-        
-        let sequenceNumber = try reader.readUInt32(.big)
-        let command: Command = try reader.readUInt32(.big)
-        let payloadLength = try reader.readUInt32(.big)
-
-        return Message.Header(
-            prefix: prefix,
-            sequenceNumber: sequenceNumber,
-            command: command,
-            payloadLength: Int(payloadLength)
-        )
-    }
-    
-//    func encodeMessage(message: Message, isOutgoing: Bool = false) throws -> Data {
-//        
-//    }
-    
-    /// Parse message from device
-    func decodeMessage(from data: Data, isOutgoing: Bool = false) throws -> Message {
-        let usesReturnCode = !isOutgoing
-        let reader = BytesReader(data: data)
-        
-        // Take a quick peek at the message prefix before parsing the header
-        // We do this to determine what the expected size of the header will be
-//        let peekedPrefix: MessagePrefix = try reader.readUInt32(.big, peek: true)
-        
-        let peekedPrefix: MessagePrefix = ._55AA
-        
-        // ┌─────────────────────────┐
-        // │ 0x000055AA      MESSAGE │ Minimum 28 bytes
-        // ├─────────────────────────┤
-        // │ Header       → 16 bytes │ Maps to Message.Header
-        // │ Return Code  →  4 bytes │ Only on incoming messages
-        // │ Payload Data → NN bytes │ Can sometimes be zero length/empty
-        // │ CRC          →  4 bytes │ CRC32 of all the above bytes
-        // │ Suffix       →  4 bytes │ 0x0000AA55
-        // └─────────────────────────┘
-        // or
-        // ┌─────────────────────────┐
-        // │ 0x00006699      MESSAGE │ Minimum 30 bytes
-        // ├─────────────────────────┤
-        // │ Header       → 18 bytes │ Maps to Message.Header
-        // │ Return Code  →  4 bytes │ Only on incoming messages
-        // │ Payload Data → NN bytes │ Can sometimes be zero length/empty
-        // │ CRC          →  4 bytes │ CRC32 of all the above bytes
-        // │ Suffix       →  4 bytes │ 0x00009966
-        // └─────────────────────────┘
-        
-        let headerSize = peekedPrefix.headerSize
-        
-        let returnCodeSize = usesReturnCode ? 4 : 0
-        let crcSize = 4
-        let suffixSize = 4
-        
-        // Size of everything after the header that's not the data
-        // 12 bytes
-        let nonHeaderMetadataSize = (returnCodeSize + crcSize + suffixSize)
-        
-        // The minimum message size if the size of the data is zero
-        // 28 bytes
-        let minimumMessageSize = (headerSize + returnCodeSize + crcSize + suffixSize)
-        
-        // Read the 16/18-byte header data
-        let headerData = try reader.readData(count: headerSize)
-        
-        // Parse the header data into a `Message.Header`
-        let header = try decodeHeader(from: headerData)
-        
-        guard data.count >= minimumMessageSize else {
-            throw Error.payloadTooSmall(minimumPayloadSize: minimumMessageSize, actualSize: data.count)
-        }
-        
-        let returnCode = usesReturnCode ? try reader.readUInt32(.big) : nil
-        let returnCodeData = returnCode?.data ?? Data()
-        
-        let length = header.payloadLength - nonHeaderMetadataSize
-        
-        let originalPayloadData = (length == 0) ? Data() : try reader.readData(count: length)
-        var payloadData = originalPayloadData
-        
-        if payloadData.starts(with: protocolVersion.data) {
-            payloadData = originalPayloadData.advanced(by: protocolVersion.protocolHeader.count)
-        }
-        
-        let crc = try reader.readUInt32(.big)
-        let suffix = try reader.readUInt32(.big)
-        
-        guard suffix == header.prefix.suffix else {
-            throw Error.invalidPayloadSuffix
-        }
-        
-        // We combine and CRC the header, return code and data (CRC and suffic are skipped)
-        let preCRCData = (headerData + returnCodeData + originalPayloadData)
-        
-        // Verify CRC value sent by the device is actually correct
-        let isCRCValue = (crc == preCRCData.crc32)
-        
-        guard isCRCValue else {
-            throw Error.invalidCRC
-        }
-        
-        let payload: Response
-        
-        if payloadData.isEmpty {
-            payload = [:]
-            
-            logger.log(level: .debug, "Recieved Empty JSON")
-        }
-        else {
-            let jsonData = try crypto.decrypt(payloadData)
-            
-            if logger.logLevel == .debug {
-                let jsonString = String(data: jsonData, encoding: .utf8)!
-                logger.log(level: .debug, "Recieved JSON: \(jsonString)")
-            }
-            
-            guard let response = try JSONSerialization.jsonObject(with: jsonData) as? Response else {
-                throw Error.invalidJSON
-            }
-            
-            payload = response
-        }
-        
-        // Handle device22 type detection
-        if let errorMessage = payload["msg"] as? String,
-           errorMessage.contains("data unvalid"),
-           deviceType == .default {
-            deviceType = .device22
-            
-            throw Error.deviceTypeError
-        }
-        
-        return Message(
-            header: header,
-            returnCode: returnCode,
-            response: payload,
-            crc: crc
-        )
-    }
-    
-    /// Send raw data to device
-    final func send(_ data: Data, shouldRetry: Bool = true) async throws {
-        let nwConnection = try await connect()
-        
-        do {
-            return try await nwConnection.send(data)
-        }
-        catch {
-            if shouldRetry,
-               let error = error as? NWError,
-               case .posix(let pOSIXErrorCode) = error
-               // Sometimes the connection gets reset (Error 54 - Connection reset by peer). This is usually because someone else is connected (like the SmartLife app).
-               // When the SmartLife app encounters this, it uses Cloud MQTT to update the device instead
-               // Lets retry so the whole send doesn't fail
-               // pOSIXErrorCode == .ECONNRESET
-            {
-                disconnect(with: error)
-                
-                logger.error("Intercepted connection reset. Trying again.")
-                try await send(data, shouldRetry: false)
-            }
-            else {
-                throw error
-            }
-        }
+        return (commandOverride, jsonData)
     }
     
     /// Send command to device
-    public final func send(command: Command, data: CommandData? = nil) async throws {
+    public final func send(command: Command, on _connection: Connection? = nil, data: CommandData? = nil) async throws -> Command {
         do {
-            heartbeatTask?.cancel()
-            
-            let payload = try generatePayload(
+            let (commandOverride, jsonData) = try generatePayload(
                 command: command,
-                sequenceNumber: sequenceNumber,
                 data: data
             )
             
-            sequenceNumber += 1
+            let command = commandOverride ?? command
             
-            try await send(payload)
+            let connection: Connection
             
-            restartHeartbeatTask()
+            if let _connection {
+                connection = _connection
+            }
+            else {
+                connection = try await connect()
+            }
+            
+            let message = Message(
+                sequenceNumber: currentSequenceNumber,
+                command: command,
+                returnCode: nil,
+                data: jsonData
+            )
+            
+            let messageData = try messageCoder.encodeMessage(message: message)
+            
+            currentSequenceNumber += 1
+            
+            try await connection.sendMessage(messageData)
+            
+            return command
         }
         catch {
             logger.error("Failed to send command \(command): \(error.localizedDescription)")
@@ -931,32 +663,46 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
     }
     
-    final func recieve(withSequenceNumber sequenceNumber: UInt32, maximumLength: Int = 65536, timeout: Double = 2) async throws -> Response {
+    final func recieve(command: Command, maximumLength: Int = 65536, timeout: Double = 2) async throws -> Message {
         try await withCheckedThrowingContinuation { continuation in
-            if let oldContinuation = responseContinuations.removeValue(forKey: sequenceNumber) {
-                oldContinuation.resume(throwing: Error.sequenceNumberReRequested)
+            if let oldContinuation = responseContinuations.removeValue(forKey: command) {
+                if command.responsesCanBeMerged {
+                    responseContinuations[command] = oldContinuation
+                    return
+                }
+                else {
+                    oldContinuation.resume(throwing: Error.sequenceNumberReRequested)
+                }
             }
             
-            responseContinuations[sequenceNumber] = continuation
+            responseContinuations[command] = continuation
+            
+            Task {
+                try await Task.sleep(for: .seconds(timeout))
+                
+                if let continuation = responseContinuations.removeValue(forKey: command) {
+                    continuation.resume(throwing: Error.recieveTimeout)
+                }
+            }
         }
     }
     
     /// Send command to device and recieve response
-    public func sendAndRecieve(command: Command, data: CommandData? = nil) async throws -> Response {
-        /// Save the `sequenceNumber` here, as `send` will increment it
-        let currentSequenceNumber = sequenceNumber
+    @discardableResult
+    public func sendAndRecieve(command: Command, data: CommandData? = nil) async throws -> Message {
+        let actualCommand: Command
         
-        try await send(command: command, data: data)
-        
-        /// Tuya devices don't provide a response for some commands
-        /// Just return an  empty response
-        if !command.expectsResponse {
-            return [:]
+        /// Send a message if we're not already waiting on a mergable response
+        if !(responseContinuations[command] != nil && command.responsesCanBeMerged) {
+            actualCommand = try await send(command: command, data: data)
+        }
+        else {
+            actualCommand = command
         }
         
         do {
-            /// Recieve response
-            return try await recieve(withSequenceNumber: currentSequenceNumber)
+            /// Recieve message
+            return try await recieve(command: actualCommand)
         }
         catch {
             logger.error("Failed to recieve command \(command): \(error.localizedDescription)")
@@ -964,117 +710,11 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         }
     }
     
-    func sendAndRecieve(command: Command, data: [Int: any Codable]) async throws -> Response {
+    func sendAndRecieve(command: Command, data: [Int: any Codable]) async throws -> Message {
         try await sendAndRecieve(
             command: command,
             data: .init(dataPoints: data)
         )
-    }
-    
-    /// Helper to format message according to protocol
-    private func formatMessage(command: Command, sequenceNumber: UInt32, jsonData: Data) throws -> Data {
-        let encryptedJSONData: Data
-        encryptedJSONData = try crypto.encrypt(jsonData, useBase64: false)
-        
-        var useHMAC = false
-        var useIV = false
-        var payload = Data()
-        var prefix: MessagePrefix = ._55AA
-        
-        switch protocolVersion {
-        case .v3_1:
-            if command == .control {
-                let PROTOCOL_VERSION_BYTES_31 = ""
-                let preMD5String = "data=\(encryptedJSONData)||lpv=\(PROTOCOL_VERSION_BYTES_31)||\(localKey)"
-                
-                let md5Digest = preMD5String.md5Digest
-                
-                payload.append(PROTOCOL_VERSION_BYTES_31.data(using: .ascii)!)
-                
-                payload.append(encryptedJSONData)
-            }
-            break
-        case .v3_3:
-            // NOTE: This is the only path that's tested so far
-            
-            if !command.skipsProtocolHeader {
-                payload.append(protocolVersion.protocolHeader)
-            }
-            
-            // Add payload (encrypted JSON data)
-            payload.append(encryptedJSONData)
-            
-            break
-        case .v3_4:
-            useHMAC = true
-            
-            if !command.skipsProtocolHeader {
-                payload.append(protocolVersion.protocolHeader)
-            }
-            
-            payload.append(jsonData)
-        case .v3_5:
-            useHMAC = true
-            useIV = true
-            prefix = ._6699
-            
-            if !command.skipsProtocolHeader {
-                payload.append(protocolVersion.protocolHeader)
-            }
-            
-            payload.append(jsonData)
-        }
-        
-        let writer = try BytesWriter()
-        
-        // Add static/hardcoded prefix
-        try writer.writeUInt32(prefix, .big)
-        
-        // Add sequence number (starting at 1, incrementing with each message)
-        try writer.writeUInt32(sequenceNumber, .big)
-        
-        // Add command index
-        try writer.writeUInt32(command, .big)
-
-        // Add payload length
-        let payloadLength = UInt32(payload.count + 8) // +8 for CRC and suffix
-        
-        try writer.writeUInt32(payloadLength, .big)
-        
-        try writer.writeData(payload)
-        
-        switch prefix {
-        case ._55AA:
-            // NOTE: This is the only path that's tested so far
-            
-            let dataSoFar = try writer.data()
-
-            if useHMAC {
-                let hmacKey = SymmetricKey(data: crypto.key)
-                let hmac = HMAC<SHA256>.authenticationCode(for: dataSoFar, using: hmacKey)
-                
-                // TODO: does it even use UInt32 and first four bytes?
-                let hmacData = Data(hmac).prefix(4)
-                
-                // Add HMAC of everything so far
-                try writer.writeData(hmacData)
-            }
-            else {
-                // NOTE: This is the only path that's tested so far
-                
-                let crc = try writer.data().crc32
-                
-                // Add CRC checksum of everything so far
-                try writer.writeUInt32(crc, .big)
-            }
-            
-        case ._6699:
-            break
-        }
-        
-        try writer.writeUInt32(prefix.suffix, .big)
-        
-        return try writer.data()
     }
     
     func determinant() -> DataPointKey.Determinant {
@@ -1083,16 +723,46 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
 }
 
 extension Device {
-    public func dataPointKey(at index: Int) -> DataPointKey? {
+    func dataPointKey(at index: Int) -> DataPointKey? {
         DataPointKey(dataPointIndex: index, determinant: determinant())
     }
     
     /// Get a numerica index for a data point given a `DataPointKey`
-    public func dataPointIndex(forKey key: DataPointKey) throws -> Int {
+    func dataPointIndex(forKey key: DataPointKey) throws -> Int {
         guard let dataPointIndex = key.dataPointIndex(determinedWith: determinant()) else {
-            throw Device.Error.dataPointNotFound
+            throw Error.dataPointNotFound
         }
         
         return dataPointIndex
+    }
+}
+
+extension Device {
+    static func lerp(_ percentage: Double, between range: ClosedRange<Int>) -> Int {
+        Int(Lerp.lerp(
+            percentage,
+            min: Double(range.lowerBound),
+            max: Double(range.upperBound)
+        ))
+    }
+    
+    static func ilerp(_ tuyaValue: Int, between range: ClosedRange<Int>) -> Double {
+        Lerp.ilerp(
+            Double(tuyaValue),
+            min: Double(range.lowerBound),
+            max: Double(range.upperBound)
+        )
+    }
+}
+
+extension Device {
+    /// Test equality of two `Device`s
+    public static func == (lhs: Device, rhs: Device) -> Bool {
+        lhs.id == rhs.id
+    }
+    
+    /// For `Hashable` conformance
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }

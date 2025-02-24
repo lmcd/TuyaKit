@@ -15,7 +15,7 @@ extension Color {
         NSColor(red: r, green: g, blue: b, alpha: 1)
     }
     
-    init(nsColor: NSColor) {
+    public init(nsColor: NSColor) {
         self.init(r: nsColor.redComponent, g: nsColor.greenComponent, b: nsColor.blueComponent)
     }
 }

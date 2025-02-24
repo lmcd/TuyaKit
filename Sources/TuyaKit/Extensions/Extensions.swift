@@ -7,7 +7,6 @@
 
 import CryptoKit
 import Foundation
-import Network
 
 import BytesParser
 
@@ -15,87 +14,6 @@ extension UInt32 {
     var data: Data {
         var value = self
         return Data(bytes: &value, count: MemoryLayout<UInt32>.size)
-    }
-}
-
-extension NWConnection {
-    func send(_ data: Data) async throws {
-        return try await withCheckedThrowingContinuation { continuation in
-            send(content: data, completion: .contentProcessed { error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                else {
-                    continuation.resume()
-                }
-            })
-        }
-    }
-    
-    func recieve() async throws -> Data? {
-        return try await withCheckedThrowingContinuation { continuation in
-            receive(minimumIncompleteLength: 1, maximumLength: 60000) { content, _, isComplete, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                
-                continuation.resume(returning: content)
-            }
-        }
-    }
-    
-    actor ContinuationState {
-        private var hasResumed = false
-
-        func tryResume() -> Bool {
-            if hasResumed {
-                return false
-            }
-            hasResumed = true
-            return true
-        }
-    }
-    
-    func connect(queue: DispatchQueue) async throws {
-        do {
-            try await withCheckedThrowingContinuation { continuation in
-                let stateTracker = ContinuationState()
-
-                stateUpdateHandler = { state in
-                    Task {
-                        switch state {
-                        case .ready:
-                            guard await stateTracker.tryResume() else {
-                                return
-                            }
-                            
-                            continuation.resume()
-                            
-                        case .failed(let error),
-                             .waiting(let error):
-                            guard await stateTracker.tryResume() else {
-                                return
-                            }
-                            
-                            continuation.resume(throwing: error)
-
-                        default:
-                            break
-                        }
-                    }
-                }
-                
-                start(queue: queue)
-            }
-        }
-        catch {
-            forceCancel()
-            throw error
-        }
-        
-        stateUpdateHandler = nil
     }
 }
 
@@ -138,7 +56,7 @@ extension URL {
     }
 }
 
-enum RawRepresentableError: Error {
+enum RawRepresentableError: Swift.Error {
     case failedToInitialize
 }
 
@@ -149,6 +67,12 @@ extension RawRepresentable {
         }
         
         self = value
+    }
+}
+
+extension [UInt8] {
+    func toLongerHexString() -> String {
+        return map { String(format: "0x%02X", $0) }.joined(separator: ", ")
     }
 }
 
@@ -164,14 +88,5 @@ extension BytesWriter {
     @discardableResult
     func writeUInt32<T: RawRepresentable>(_ value: T, _ byteOrder: BytesParser.Endianness) throws -> Int where T.RawValue == UInt32 {
         return try writeUInt32(value.rawValue, byteOrder)
-    }
-}
-
-extension String {
-    var md5Digest: Data {
-        let inputData = Data(self.utf8)
-        let hash = Insecure.MD5.hash(data: inputData)
-        
-        return Data(hash)
     }
 }

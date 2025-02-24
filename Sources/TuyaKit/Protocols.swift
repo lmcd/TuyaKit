@@ -5,15 +5,18 @@
 //  Created by Lee McDermott on 08/02/2025.
 //
 
+import Logging
+
 public protocol Determinantable {
     static var defaultValue: Self { get }
 }
 
+/// This `Never?` stuff is a hack for now
 extension Never?: Determinantable {
     public static var defaultValue: Never? { nil }
 }
 
-public protocol DataPointKeyable: Hashable {
+public protocol DataPointKeyable: Hashable, Sendable {
     associatedtype Determinant: Determinantable = Never?
     
     init?(dataPointIndex: Int, determinant: Determinant)
@@ -31,6 +34,16 @@ extension DataPointKeyable where Self: RawRepresentable, RawValue == Int {
     }
 }
 
+extension String: DataPointKeyable {
+    public func dataPointIndex(determinedWith determinant: Never?) -> Int? {
+        return Int(self)
+    }
+    
+    public init?(dataPointIndex: Int, determinant: Never?) {
+        self = String(dataPointIndex)
+    }
+}
+
 extension Int: DataPointKeyable {
     public func dataPointIndex(determinedWith determinant: Never?) -> Int? {
         return self
@@ -41,13 +54,23 @@ extension Int: DataPointKeyable {
     }
 }
 
-// TODO: remove this
 public protocol Deviceable: Hashable {
-    var id: String { get }
-}
+    associatedtype Event: Sendable
 
-public protocol DynamicallyKeyedDevice {
-    associatedtype DataPointKey: DataPointKeyable
+    typealias Subscriber = TuyaKit.Subscriber<Event>
     
-    var determinant: DataPointKey.Determinant { get }
+    var id: String { get }
+    var name: String { get }
+    
+    var eventPublisher: StreamPublisher<Event> { get }
+    
+    init(
+        id: String,
+        name: String?,
+        address: String,
+        localKey: String,
+        protocolVersion: ProtocolVersion,
+        connectionSettings: ConnectionSettings,
+        logLevel: Logger.Level
+    )
 }

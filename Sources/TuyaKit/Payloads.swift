@@ -54,23 +54,30 @@ extension CommandData: ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral
 }
 
 protocol TuyaPayload: Codable {
+    var commandOverride: Command? { get }
     init(deviceID: String, dps: CommandData?)
 }
 
+extension TuyaPayload {
+    var commandOverride: Command? { nil }
+}
+
 protocol DevicePayloads {
-    associatedtype APConfigPayload: TuyaPayload
-    associatedtype ControlPayload: TuyaPayload
-    associatedtype HeartbeatPayload: TuyaPayload
-    associatedtype StatusPayload: TuyaPayload
-    associatedtype DPQueryPayload: TuyaPayload
-    associatedtype UpdateDPSPayload: TuyaPayload
+    init()
+    
+    var apConfig:  TuyaPayload.Type? { get }
+    var control:   TuyaPayload.Type? { get }
+    var heartbeat: TuyaPayload.Type? { get }
+    var status:    TuyaPayload.Type? { get }
+    var dpQuery:   TuyaPayload.Type? { get }
+    var updateDPs: TuyaPayload.Type? { get }
 }
 
 extension DevicePayloads {
-    var apConfig: APConfigPayload.Type { APConfigPayload.self }
-    var control: ControlPayload.Type { ControlPayload.self }
-    var heartbeat: HeartbeatPayload.Type { HeartbeatPayload.self }
-    var status: StatusPayload.Type { StatusPayload.self }
-    var dpQuery: DPQueryPayload.Type { DPQueryPayload.self }
-    var updateDPS: UpdateDPSPayload.Type { UpdateDPSPayload.self }
+    var apConfig:  TuyaPayload.Type? { nil }
+    var control:   TuyaPayload.Type? { nil }
+    var heartbeat: TuyaPayload.Type? { nil }
+    var status:    TuyaPayload.Type? { nil }
+    var dpQuery:   TuyaPayload.Type? { nil }
+    var updateDPs: TuyaPayload.Type? { nil }
 }

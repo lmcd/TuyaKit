@@ -24,14 +24,14 @@ struct DefaultDevicePayloads: DevicePayloads {
     }
     
     struct ControlPayload: TuyaPayload {
-        let uid: String
         let devId: String
+        let uid: String
         let t: String
         let dps: CommandData?
         
         init(deviceID: String, dps: CommandData?) {
-            self.uid = deviceID
             self.devId = deviceID
+            self.uid = deviceID
             self.t = String(Int(Date().timeIntervalSince1970))
             self.dps = dps
         }
@@ -60,46 +60,29 @@ struct DefaultDevicePayloads: DevicePayloads {
     struct DPQueryPayload: TuyaPayload {
         let gwId: String
         let devId: String
+        let uid: String
+        let t: String
         
         init(deviceID: String, dps: CommandData?) {
             self.gwId = deviceID
             self.devId = deviceID
-        }
-    }
-    
-    struct ControlNewPayload: TuyaPayload {
-        let devId: String
-        let uid: String
-        let t: Date
-        let dps: CommandData?
-        
-        init(deviceID: String, dps: CommandData?) {
-            self.devId = deviceID
             self.uid = deviceID
-            self.t = .now
-            self.dps = dps
+            self.t = String(Int(Date().timeIntervalSince1970))
         }
     }
     
-    struct DPQueryNewPayload: TuyaPayload {
-        let devId: String
-        let uid: String
-        let t: Date
-        let dps: CommandData?
-        
-        init(deviceID: String, dps: CommandData?) {
-            self.devId = deviceID
-            self.uid = deviceID
-            self.t = .now
-            self.dps = dps
-        }
-    }
-    
-    struct UpdateDPSPayload: TuyaPayload {
+    struct UpdateDPsPayload: TuyaPayload {
         let dpId: CommandData?
         
         init(deviceID: String, dps: CommandData?) {
             self.dpId = dps ?? [18, 19, 20]
         }
     }
+    
+    var apConfig:  TuyaPayload.Type? = APConfigPayload.self
+    var control:   TuyaPayload.Type? = ControlPayload.self
+    var heartbeat: TuyaPayload.Type? = HeartbeatPayload.self
+    var status:    TuyaPayload.Type? = StatusPayload.self
+    var dpQuery:   TuyaPayload.Type? = DPQueryPayload.self
+    var updateDPs: TuyaPayload.Type? = UpdateDPsPayload.self
 }
