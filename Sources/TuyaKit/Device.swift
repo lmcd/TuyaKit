@@ -66,7 +66,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
         case heartbeat
     }
     
-    /// Label in reverse domain name format to represent the logger and dispatch queue
+    /// Label in reverse domain name format to represent the logger
     var label: String { "com.lmcd.Device" }
     
     private(set) lazy var logger = Logger(label: label)

@@ -17,6 +17,8 @@ public struct DiscoveredDeviceConfiguration: Codable {
     let version: ProtocolVersion
 }
 
+/// Used to scan for local devices on the network, by detecting their UDP broadcasts
+/// Note: some devices don't broadcast when connected somewhere else (e.g. SmartLife app) over TCP
 public actor DeviceDiscovery {
     var ipAddress: String? {
         guard let devices = try? System.enumerateDevices() else {
@@ -42,7 +44,6 @@ public actor DeviceDiscovery {
 
         return ipAddresses.first
     }
-
     
     public init() {}
     
