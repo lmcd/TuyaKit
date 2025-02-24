@@ -49,14 +49,12 @@ public class PlugSwitchDevice: Device<PlugSwitchDevice.DataPointKey> {
     }
     
     /// Turn device on
-    @discardableResult
-    public func turnOn() async throws -> JSON {
+    public func turnOn() async throws {
         try await setValue(true, for: .on)
     }
     
     /// Turn device off
-    @discardableResult
-    public func turnOff() async throws -> JSON {
+    public func turnOff() async throws {
         try await setValue(false, for: .on)
     }
     

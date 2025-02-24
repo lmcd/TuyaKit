@@ -197,7 +197,7 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
     }
     
     @discardableResult
-    public func setValues(_ values: [DataPointKey: any Codable]) async throws -> JSON {
+    public func setValues(_ values: [DataPointKey: any Codable]) async throws {
         var indexedValues: [Int: any Codable] = [:]
         
         for (key, value) in values {
@@ -205,14 +205,14 @@ public class Device<DataPointKey: DataPointKeyable>: Deviceable {
             indexedValues[index] = value
         }
         
-        return try await sendAndRecieve(
+        try await sendAndRecieve(
             command: .control,
             data: indexedValues
         ).json
     }
     
     @discardableResult
-    public func setValue(_ value: any Codable, for key: DataPointKey) async throws -> JSON {
+    public func setValue(_ value: any Codable, for key: DataPointKey) async throws {
         try await setValues([key: value])
     }
 

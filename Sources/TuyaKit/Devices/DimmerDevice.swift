@@ -37,14 +37,12 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     }
     
     /// Turn device on
-    @discardableResult
-    public func turnOn() async throws -> JSON {
+    public func turnOn() async throws {
         try await setValue(true, for: .on)
     }
     
     /// Turn device off
-    @discardableResult
-    public func turnOff() async throws -> JSON {
+    public func turnOff() async throws {
         try await setValue(false, for: .on)
     }
     
@@ -87,22 +85,19 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
         }
     }
 
-    @discardableResult
-    public func setBrightness(_ brightness: Double) async throws -> JSON {
+    public func setBrightness(_ brightness: Double) async throws {
         let tuyaValue = Self.lerp(brightness, between: brightnessRange)
         
-        return try await setValue(tuyaValue, for: .brightness)
+        try await setValue(tuyaValue, for: .brightness)
     }
     
-    @discardableResult
-    public func setMinimumBrightness(_ minimumBrightness: Double) async throws -> JSON {
+    public func setMinimumBrightness(_ minimumBrightness: Double) async throws {
         let tuyaValue = Self.lerp(minimumBrightness, between: brightnessRange)
         
-        return try await setValue(tuyaValue, for: .minimumBrightness)
+        try await setValue(tuyaValue, for: .minimumBrightness)
     }
     
-    @discardableResult
-    public func setLightKind(_ lightKind: LightKind) async throws -> JSON {
+    public func setLightKind(_ lightKind: LightKind) async throws {
         try await setValue(lightKind, for: .lightKind)
     }
 }

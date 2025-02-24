@@ -285,14 +285,12 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     }
     
     /// Turn device on
-    @discardableResult
-    public func turnOn() async throws -> JSON {
+    public func turnOn() async throws {
         try await setValue(true, for: .on)
     }
     
     /// Turn device off
-    @discardableResult
-    public func turnOff() async throws -> JSON {
+    public func turnOff() async throws {
         try await setValue(false, for: .on)
     }
     
@@ -407,18 +405,15 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     /// Sets a timer
     /// If the device is off, it wil turn on when the timer is triggered
     /// If the device is on, it wil turn off when the timer is triggered
-    @discardableResult
-    public func setTimerSeconds(_ seconds: Int) async throws -> JSON {
+    public func setTimerSeconds(_ seconds: Int) async throws {
         try await setValue(seconds, for: .timer)
     }
     
-    @discardableResult
-    public func setMode(_ mode: Mode) async throws -> JSON {
+    public func setMode(_ mode: Mode) async throws {
         try await setValue(mode, for: .mode)
     }
 
-    @discardableResult
-    public func setCustomScene(_ customScene: CustomScene, changeMode: Bool = true) async throws -> JSON {
+    public func setCustomScene(_ customScene: CustomScene, changeMode: Bool = true) async throws {
         var dataPoints: [DataPointKey: any Codable] = [
             .customScene: customScene.rawValue
         ]
@@ -427,19 +422,17 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
             dataPoints[.mode] = Mode.scene
         }
         
-        return try await setValues(dataPoints)
+        try await setValues(dataPoints)
     }
     
-    @discardableResult
-    public func setScenePreset(_ scenePreset: ScenePreset) async throws -> JSON {
+    public func setScenePreset(_ scenePreset: ScenePreset) async throws {
         try await setValue(scenePreset, for: .scenePreset)
     }
     
-    @discardableResult
-    public func setBrightness(_ brightness: Double) async throws -> JSON {
+    public func setBrightness(_ brightness: Double) async throws {
         let value = Self.lerp(brightness, between: brightnessRange)
         
-        return try await setValue(value, for: .brightness)
+        try await setValue(value, for: .brightness)
     }
     
     public func setTemperatureFast(_ temperature: Double, brightness: Double, transition: Transition = .fade) async throws {
@@ -503,7 +496,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
         )
     }
     
-    public func setColorTemperature(_ temperature: Double, brightness: Double, changeMode: Bool = true) async throws -> JSON {
+    public func setColorTemperature(_ temperature: Double, brightness: Double, changeMode: Bool = true) async throws {
         let temperatureValue = Int(temperature * 1000)
         let brightnessValue = Self.lerp(brightness, between: brightnessRange)
         
@@ -516,12 +509,11 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
             dataPoints[.mode] = Mode.white
         }
         
-        return try await setValues(dataPoints)
+        try await setValues(dataPoints)
     }
     
     /// Set the colour of the bulb
-    @discardableResult
-    public func setColor(_ color: Color, changeMode: Bool = true) async throws -> JSON {
+    public func setColor(_ color: Color, changeMode: Bool = true) async throws {
         // String value of data point:
         // ┌─┬───┬───┬────┐
         // │ HHHHSSSSVVVV │
@@ -547,6 +539,6 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
             dataPoints[.mode] = Mode.color
         }
         
-        return try await setValues(dataPoints)
+        try await setValues(dataPoints)
     }
 }
