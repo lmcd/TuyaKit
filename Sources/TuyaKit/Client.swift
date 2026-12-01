@@ -160,8 +160,6 @@ public actor Client<DataPointKey: DataPointKeyable> {
             data: indexedValues
         ).json
         
-        Swift.print("lol got response", response)
-
 //        cachedDataPoints.merge(values) { (_, new) in new }
 //
 //        let keys = Set(values.keys)
@@ -485,7 +483,7 @@ public actor Client<DataPointKey: DataPointKeyable> {
                 }
                 catch {
                     await throwAllResponseContinuations(error)
-                    Swift.print("lol connection error", error)
+                    
                     await eventPublisher.publish(.connectionStateChanged(isConnected: false))
                 }
             }
