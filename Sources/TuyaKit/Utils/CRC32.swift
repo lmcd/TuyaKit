@@ -17,7 +17,7 @@ protocol IntegrityCheck {
 
 struct CRC32: IntegrityCheck {
     func generate(with data: Data) throws -> [UInt8] {
-        let crc32 = Checksum.crc32(data.bytes)
+        let crc32 = Checksum.crc32(data.byteArray)
         
         return withUnsafeBytes(of: crc32.bigEndian) {
             Array($0)
@@ -29,7 +29,7 @@ struct CRC32: IntegrityCheck {
 
 extension HMAC: IntegrityCheck {
     func generate(with data: Data) throws -> [UInt8] {
-        let hmac = try authenticate(data.bytes)
+        let hmac = try authenticate(data.byteArray)
 
         return hmac
     }

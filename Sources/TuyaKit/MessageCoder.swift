@@ -157,7 +157,7 @@ public struct MessageCoder {
             throw Error.unsupportedVersion
             
             if command == .control {
-                let encryptedData = try cipher.encrypt(messageData.bytes).toBase64().data(using: .ascii)!
+                let encryptedData = try cipher.encrypt(messageData.byteArray).toBase64().data(using: .ascii)!
                 
                 let protocolVersionBytes = protocolVersion.rawValue.bytes
                 let preMD5String = "data=\(encryptedData)||lpv=\(protocolVersionBytes)||\(sessionKey)"
@@ -176,12 +176,12 @@ public struct MessageCoder {
             
         case .v3_3:
             // Unecrypted protocol header + encrypted data
-            payload = protocolHeader + Data(try cipher.encrypt(messageData.bytes))
+            payload = protocolHeader + Data(try cipher.encrypt(messageData.byteArray))
             payloadLength = UInt32(payload.count + integrityDigestLength + suffixLength)
             
         case .v3_4:
             // Encrypted protocol header + data
-            payload = Data(try cipher.encrypt(protocolHeader.bytes + messageData.bytes))
+            payload = Data(try cipher.encrypt(protocolHeader.byteArray + messageData.byteArray))
             payloadLength = UInt32(payload.count + integrityDigestLength + suffixLength)
 
         case .v3_5:
@@ -199,7 +199,7 @@ public struct MessageCoder {
             /// Galois/Counter Mode
             let gcm = GCM(
                 iv: iv,
-                additionalAuthenticatedData: additionalAuthenticatedData.bytes
+                additionalAuthenticatedData: additionalAuthenticatedData.byteArray
             )
             
             let cipher = try AES(
@@ -209,7 +209,7 @@ public struct MessageCoder {
             )
             
             // Encrypted protocol header + encrypted data
-            let encryptedData = Data(try cipher.encrypt(dataToEncrypt.bytes))
+            let encryptedData = Data(try cipher.encrypt(dataToEncrypt.byteArray))
             
             payload = Data(iv) + encryptedData + Data(gcm.authenticationTag!)
         }
@@ -341,7 +341,7 @@ public struct MessageCoder {
             let encryptedData = try reader.readData(count: md5Length)
             
             returnCode = nil
-            decryptedData = Data(try cipher.decrypt(encryptedData.bytes))
+            decryptedData = Data(try cipher.decrypt(encryptedData.byteArray))
             
         case .v3_3, .v3_4:
             returnCode = isReturningMessage ? try reader.readUInt32(.big) : nil
@@ -351,7 +351,7 @@ public struct MessageCoder {
             var encryptedData = (encryptedDataLength == 0) ? Data() : try reader.readData(count: encryptedDataLength)
 
             if protocolVersion == .v3_4 {
-                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.bytes))
+                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.byteArray))
                 
                 if decryptedData.starts(with: protocolVersion.data) {
                     decryptedData = decryptedData.advanced(by: protocolVersion.protocolHeader.count)
@@ -362,7 +362,7 @@ public struct MessageCoder {
                     encryptedData = encryptedData.advanced(by: protocolVersion.protocolHeader.count)
                 }
                 
-                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.bytes))
+                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.byteArray))
             }
 
         case .v3_5:
@@ -378,14 +378,14 @@ public struct MessageCoder {
             let cipher = try AES(
                 key: sessionKey,
                 blockMode: GCM(
-                    iv: iv.bytes,
-                    authenticationTag: authenticationTag.bytes,
-                    additionalAuthenticatedData: additionalAuthenticatedData.bytes
+                    iv: iv.byteArray,
+                    authenticationTag: authenticationTag.byteArray,
+                    additionalAuthenticatedData: additionalAuthenticatedData.byteArray
                 ),
                 padding: .noPadding
             )
             
-            let decryptedBytes = try cipher.decrypt(encryptedData.bytes)
+            let decryptedBytes = try cipher.decrypt(encryptedData.byteArray)
             
             if returnCodeSize == 0 {
                 returnCode = nil
@@ -455,12 +455,12 @@ public struct MessageCoder {
         
         let payloadData = responseMessage.data
         
-        let remoteNonce = payloadData.prefix(16).bytes
+        let remoteNonce = payloadData.prefix(16).byteArray
         
-        let recievedDigest = payloadData[16..<48].bytes
+        let recievedDigest = payloadData[16..<48].byteArray
 
         let localNonceDigest = try {
-            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(localNonce.bytes)
+            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(localNonce.byteArray)
         }()
         
         guard localNonceDigest == recievedDigest else {
@@ -492,7 +492,7 @@ public struct MessageCoder {
             return try cipher.encrypt(localAndRemoteNonceKey.bytes)
         }
         else {
-            let iv = localNonce.prefix(12).bytes
+            let iv = localNonce.prefix(12).byteArray
             let gcm = GCM(iv: iv)
             let cipher = try AES(key: sessionKey, blockMode: gcm, padding: .noPadding)
             
