@@ -85,4 +85,5 @@ struct DefaultDevicePayloads: DevicePayloads {
     var status:    TuyaPayload.Type? = StatusPayload.self
     var dpQuery:   TuyaPayload.Type? = DPQueryPayload.self
     var updateDPs: TuyaPayload.Type? = UpdateDPsPayload.self
+    var subdeviceQuery: TuyaPayload.Type? = nil
 }

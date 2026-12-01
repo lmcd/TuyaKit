@@ -10,21 +10,29 @@ import Foundation
 import CryptoSwift
 
 protocol IntegrityCheck {
-    func generate(with data: Data) throws -> UInt32
+    func generate(with data: Data) throws -> [UInt8]
+    
+    var length: Int { get }
 }
 
 struct CRC32: IntegrityCheck {
-    func generate(with data: Data) throws -> UInt32 {
-        Checksum.crc32(data.bytes)
+    func generate(with data: Data) throws -> [UInt8] {
+        let crc32 = Checksum.crc32(data.bytes)
+        
+        return withUnsafeBytes(of: crc32.bigEndian) {
+            Array($0)
+        }
     }
+    
+    var length: Int { 4 }
 }
 
 extension HMAC: IntegrityCheck {
-    func generate(with data: Data) throws -> UInt32 {
+    func generate(with data: Data) throws -> [UInt8] {
         let hmac = try authenticate(data.bytes)
-        
-        let hmacFirstFourBytes = hmac.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
-        
-        return hmacFirstFourBytes
+
+        return hmac
     }
+    
+    var length: Int { 32 }
 }

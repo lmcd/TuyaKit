@@ -8,7 +8,7 @@
 import Foundation
 
 public enum Error: LocalizedError {
-    case integrityCheckFailed(expected: UInt32, got: UInt32)
+    case integrityCheckFailed(expected: [UInt8], got: [UInt8])
     case keyNegotiationFailed
     case connectionDropped
     case connectionFailed(error: Swift.Error)
@@ -21,6 +21,7 @@ public enum Error: LocalizedError {
     case couldNotCastDataPointToType
     case deviceDeninitalized
     case sequenceNumberReRequested
+    case unsupportedVersion
     
     public var errorDescription: String? {
         switch self {
@@ -50,6 +51,8 @@ public enum Error: LocalizedError {
             return "Device was deninitialised"
         case .sequenceNumberReRequested:
             return "A message was sent with a previously used sequence number that wasn't fulfilled"
+        case .unsupportedVersion:
+            return "Unsupported version"
         }
     }
 }

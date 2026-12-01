@@ -6,6 +6,7 @@
 //
 
 import Logging
+import SmartHomeAdditions
 
 public protocol Determinantable {
     static var defaultValue: Self { get }
@@ -54,19 +55,23 @@ extension Int: DataPointKeyable {
     }
 }
 
-public protocol Deviceable: Hashable {
+public protocol TuyaDeviceProtocol: Hashable {
     associatedtype Event: Sendable
+    associatedtype DataPointKey: DataPointKeyable
 
-    typealias Subscriber = TuyaKit.Subscriber<Event>
+    typealias Subscriber = SmartHomeAdditions.Subscriber<Event>
     
-    var id: String { get }
-    var name: String { get }
+    nonisolated var id: String { get }
     
     var eventPublisher: StreamPublisher<Event> { get }
     
+    var isConnected: Bool { get async }
+    
+    var allValues: [DataPointKey: any DataPointValue] { get async throws }
+    
     init(
         id: String,
-        name: String?,
+        gatewayID: String?,
         address: String,
         localKey: String,
         protocolVersion: ProtocolVersion,

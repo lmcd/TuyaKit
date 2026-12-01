@@ -71,6 +71,7 @@ protocol DevicePayloads {
     var status:    TuyaPayload.Type? { get }
     var dpQuery:   TuyaPayload.Type? { get }
     var updateDPs: TuyaPayload.Type? { get }
+    var subdeviceQuery: TuyaPayload.Type? { get }
 }
 
 extension DevicePayloads {
@@ -80,4 +81,5 @@ extension DevicePayloads {
     var status:    TuyaPayload.Type? { nil }
     var dpQuery:   TuyaPayload.Type? { nil }
     var updateDPs: TuyaPayload.Type? { nil }
+    var subdeviceQuery: TuyaPayload.Type? { nil }
 }

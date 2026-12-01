@@ -1,5 +1,5 @@
 //
-//  Connection.swift
+//  TCPClient.swift
 //  TuyaKit
 //
 //  Created by Lee McDermott on 21/02/2025.
@@ -31,7 +31,7 @@ final class CloseOnIdleHandler: ChannelInboundHandler {
     }
 }
 
-public actor Connection {
+public actor TCPClient {
     /// The client's event loop group.
     private let eventLoopGroup: MultiThreadedEventLoopGroup
 

@@ -9,9 +9,12 @@ import Foundation
 
 import Lerp
 
-public struct Color: RawRepresentable {
+public struct Color: RawRepresentable, Equatable, Sendable {
+    /// Red component
     public let r: Double
+    /// Green component
     public let g: Double
+    /// Blue component
     public let b: Double
     
     public var rawValue: String {

@@ -1,16 +1,15 @@
 //
-//  Connection.swift
+//  UDPClient.swift
 //  TuyaKit
 //
 //  Created by Lee McDermott on 21/02/2025.
 //
 
-import NIO
-import NIOCore
 import Foundation
-import NIOFoundationCompat
 
-public actor UDP {
+import NIO
+
+public actor UDPClient {
     /// The client's event loop group.
     private let eventLoopGroup: MultiThreadedEventLoopGroup
 

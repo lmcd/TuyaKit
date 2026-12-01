@@ -13,9 +13,11 @@ let package = Package(
     products: [
         .library(
             name: "TuyaKit",
-            targets: ["TuyaKit"]),
+            targets: ["TuyaKit"]
+        ),
     ],
     dependencies: [
+        .package(path: "../SmartHomeAdditions"),
         .package(url: "https://github.com/Flight-School/AnyCodable", from: "0.6.7"),
         .package(url: "https://github.com/apple/swift-log", from: "1.6.2"),
         .package(url: "https://github.com/dagronf/BytesParser", from: "1.0.0"),
@@ -24,11 +26,13 @@ let package = Package(
         .package(url: "https://github.com/SwiftyJSON/SwiftyJSON", from: "5.0.2"),
         .package(url: "https://github.com/apple/swift-nio", from: "2.81.0"),
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.0.0"),
+        .package(url: "https://github.com/JohnSundell/Codextended", from: "0.3.0"),
     ],
     targets: [
         .target(
             name: "TuyaKit",
             dependencies: [
+                .product(name: "SmartHomeAdditions", package: "SmartHomeAdditions"),
                 .product(name: "NIO", package: "swift-nio"),
                 .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
@@ -39,6 +43,7 @@ let package = Package(
                 .product(name: "Lerp", package: "Lerp"),
                 .product(name: "CryptoSwift", package: "CryptoSwift"),
                 .product(name: "SwiftyJSON", package: "SwiftyJSON"),
+                .product(name: "Codextended", package: "Codextended"),
             ],
             swiftSettings: [
                 .enableUpcomingFeature("StrictConcurrency")

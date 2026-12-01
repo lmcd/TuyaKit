@@ -49,7 +49,7 @@ public struct MessageCoder {
             let integrityCheck: IntegrityCheck
             
             if protocolVersion == .v3_4 {
-                integrityCheck = HMAC(key: sessionKey)
+                integrityCheck = HMAC(key: sessionKey, variant: .sha2(.sha256))
             }
             else {
                 integrityCheck = CRC32()
@@ -109,7 +109,7 @@ public struct MessageCoder {
         
         if prefix == ._6699 {
             // Read unknown 2 bytes
-            let unknown = try reader.readUInt16(.big)
+            _ = try reader.readUInt16(.big)
         }
         
         let sequenceNumber = try reader.readUInt32(.big)
@@ -145,7 +145,7 @@ public struct MessageCoder {
         let hmacPayloadLength = Int(messageData.count + suffixLength)
         let (cipher, integrityCheck) = try makeMessageAlgorithms(payloadLength: hmacPayloadLength)
         
-        let integrityDigestLength = (integrityCheck == nil) ? 0 : 4
+        let integrityDigestLength = integrityCheck?.length ?? 0
         
         let payload: Data
         let payloadLength: UInt32
@@ -154,19 +154,19 @@ public struct MessageCoder {
         
         switch protocolVersion {
         case .v3_1:
+            throw Error.unsupportedVersion
+            
             if command == .control {
                 let encryptedData = try cipher.encrypt(messageData.bytes).toBase64().data(using: .ascii)!
                 
-                let PROTOCOL_VERSION_BYTES_31 = ""
-                let preMD5String = "data=\(encryptedData)||lpv=\(PROTOCOL_VERSION_BYTES_31)||\(sessionKey)"
+                let protocolVersionBytes = protocolVersion.rawValue.bytes
+                let preMD5String = "data=\(encryptedData)||lpv=\(protocolVersionBytes)||\(sessionKey)"
                 
                 let md5Digest = Data(Hash.md5(preMD5String.bytes))
     
                 let md5StringParts = md5Digest[8..<16]
                 
-                payload = PROTOCOL_VERSION_BYTES_31.data(using: .ascii)! +
-                          md5StringParts +
-                          encryptedData
+                payload = protocolVersionBytes + md5StringParts + encryptedData
             }
             else {
                 payload = messageData
@@ -180,7 +180,10 @@ public struct MessageCoder {
             payloadLength = UInt32(payload.count + integrityDigestLength + suffixLength)
             
         case .v3_4:
-            throw Error.dataPointNotFound
+            // Encrypted protocol header + data
+            payload = Data(try cipher.encrypt(protocolHeader.bytes + messageData.bytes))
+            payloadLength = UInt32(payload.count + integrityDigestLength + suffixLength)
+
         case .v3_5:
             let ivLength = 12
             let tagLength = 16
@@ -227,7 +230,7 @@ public struct MessageCoder {
             let generatedDigest = try integrityCheck.generate(with: dataSoFar)
             
             // Add CRC checksum of everything so far
-            try writer.writeUInt32(generatedDigest, .big)
+            try writer.writeBytes(generatedDigest)
         }
         
         try writer.writeUInt32(prefix.suffix, .big)
@@ -235,8 +238,36 @@ public struct MessageCoder {
         return try writer.data()
     }
     
-    /// Parse message from device
+    func decodeMessages(from data: Data, isReturningMessage: Bool = false, checkIntegrity: Bool = true) throws -> [Message] {
+        var data = data
+        var messages: [Message] = []
+        
+        repeat {
+            let (message, remainingData) = try decodeMessage(
+                from: data,
+                isReturningMessage: isReturningMessage,
+                checkIntegrity: checkIntegrity
+            )
+            
+            messages.append(message)
+            data = remainingData
+        } while !data.isEmpty
+        
+        return messages
+    }
+    
     func decodeMessage(from data: Data, isReturningMessage: Bool = false, checkIntegrity: Bool = true) throws -> Message {
+        let (message, _) = try decodeMessage(
+            from: data,
+            isReturningMessage: isReturningMessage,
+            checkIntegrity: checkIntegrity
+        )
+        
+        return message
+    }
+    
+    /// Parse message from device
+    private func decodeMessage(from data: Data, isReturningMessage: Bool = false, checkIntegrity: Bool = true) throws -> (Message, Data) {
         let prefixData = data.prefix(4).withUnsafeBytes { $0.load(as: UInt32.self) }.bigEndian
         
         let reader = BytesReader(data: data)
@@ -280,19 +311,15 @@ public struct MessageCoder {
             isReturningMessage = false
         }
         
-        let returnCodeSize = isReturningMessage ? 4 : 0
-        let crcSize = 4
-        let suffixSize = 4
+        let (cipher, integrityCheck) = try makeMessageAlgorithms(payloadLength: Int(header.payloadLength))
         
-        // Size of everything after the header that's not the data
-        // 12 bytes
-        let nonHeaderMetadataSize = (returnCodeSize + crcSize + suffixSize)
+        let returnCodeSize = isReturningMessage ? 4 : 0
+        let crcSize = integrityCheck?.length ?? 0
+        let suffixSize = 4
         
         // The minimum message size if the size of the data is zero
         // 28 bytes
         let minimumMessageSize = (headerSize + returnCodeSize + crcSize + suffixSize)
-        
-        let (cipher, integrityCheck) = try makeMessageAlgorithms(payloadLength: Int(header.payloadLength))
         
         guard data.count >= minimumMessageSize else {
             throw Error.payloadTooSmall(minimumPayloadSize: minimumMessageSize, actualSize: data.count)
@@ -302,13 +329,49 @@ public struct MessageCoder {
         
         var decryptedData: Data
         
-        if protocolVersion == .v3_5 {
+        switch protocolVersion {
+        case .v3_1:
+            let protocolVersionBytes = protocolVersion.rawValue.bytes
+            let protocolVersionLength = protocolVersionBytes.count
+            let md5Length = 16
+            let remainingPayloadLength = Int(header.payloadLength) - protocolVersionLength - md5Length
+            
+            let recievedProtocolVersionBytes = try reader.readData(count: protocolVersionLength)
+            let recievedMD5 = try reader.readData(count: md5Length)
+            let encryptedData = try reader.readData(count: md5Length)
+            
+            returnCode = nil
+            decryptedData = Data(try cipher.decrypt(encryptedData.bytes))
+            
+        case .v3_3, .v3_4:
+            returnCode = isReturningMessage ? try reader.readUInt32(.big) : nil
+            
+            let encryptedDataLength = Int(header.payloadLength) - returnCodeSize - crcSize - suffixSize
+            
+            var encryptedData = (encryptedDataLength == 0) ? Data() : try reader.readData(count: encryptedDataLength)
+
+            if protocolVersion == .v3_4 {
+                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.bytes))
+                
+                if decryptedData.starts(with: protocolVersion.data) {
+                    decryptedData = decryptedData.advanced(by: protocolVersion.protocolHeader.count)
+                }
+            }
+            else {
+                if encryptedData.starts(with: protocolVersion.data) {
+                    encryptedData = encryptedData.advanced(by: protocolVersion.protocolHeader.count)
+                }
+                
+                decryptedData = encryptedData.isEmpty ? Data() : Data(try cipher.decrypt(encryptedData.bytes))
+            }
+
+        case .v3_5:
             let ivLength = 12
             let tagLength = 16
             let encryptedDataLength = Int(header.payloadLength) - ivLength - tagLength
             
             let iv = try reader.readData(count: ivLength)
-            let encryptedData = try reader.readData(count: encryptedDataLength)
+            let encryptedData = (encryptedDataLength == 0) ? Data() : try reader.readData(count: encryptedDataLength)
             let authenticationTag = try reader.readData(count: tagLength)
             let additionalAuthenticatedData = headerData.dropFirst(4)
             
@@ -333,39 +396,23 @@ public struct MessageCoder {
                 decryptedData = Data(decryptedBytes.dropFirst(returnCodeSize))
             }
         }
-        else {
-            returnCode = isReturningMessage ? try reader.readUInt32(.big) : nil
+
+        if let integrityCheck {
+            // We combine and CRC the header, return code and data (CRC and suffic are skipped)
+            let dataSoFar = data[0..<reader.readOffset()]
             
-            let returnCodeData = returnCode?.data ?? Data()
+            let recievedDigest = try reader.readBytes(count: integrityCheck.length)
             
-            let length = Int(header.payloadLength) - nonHeaderMetadataSize
+            let generatedDigest = try integrityCheck.generate(with: dataSoFar)
             
-            let originalPayloadData = (length == 0) ? Data() : try reader.readData(count: length)
-            var payloadData = originalPayloadData
-            
-            if payloadData.starts(with: protocolVersion.data) {
-                payloadData = originalPayloadData.advanced(by: protocolVersion.protocolHeader.count)
-            }
-            
-            if let integrityCheck {
-                // We combine and CRC the header, return code and data (CRC and suffic are skipped)
-                let dataSoFar = (headerData + returnCodeData + originalPayloadData)
-                
-                let recievedDigest = try reader.readUInt32(.big)
-                
-                let generatedDigest = try integrityCheck.generate(with: dataSoFar)
-                
-                if checkIntegrity {
-                    guard recievedDigest == generatedDigest else {
-                        throw Error.integrityCheckFailed(
-                            expected: generatedDigest,
-                            got: recievedDigest
-                        )
-                    }
+            if checkIntegrity {
+                guard recievedDigest == generatedDigest else {
+                    throw Error.integrityCheckFailed(
+                        expected: [],
+                        got: []
+                    )
                 }
             }
-            
-            decryptedData = payloadData.isEmpty ? Data() : Data(try cipher.decrypt(payloadData.bytes))
         }
         
         // Check if data contains a protocol header
@@ -392,7 +439,44 @@ public struct MessageCoder {
             data: decryptedData
         )
         
-        return message
+        let remainingData = reader.hasMoreData ? try reader.readAllRemainingData() : Data()
+        
+        return (message, remainingData)
+    }
+    
+    func generateSessionKey(localNonce: Data, responseMessage: Message) throws -> (sessionKey: [UInt8], remoteNonceDigest: [UInt8]) {
+        guard responseMessage.data.count >= 48 else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        guard responseMessage.command == .sessionKeyNegResponse else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        let payloadData = responseMessage.data
+        
+        let remoteNonce = payloadData.prefix(16).bytes
+        
+        let recievedDigest = payloadData[16..<48].bytes
+
+        let localNonceDigest = try {
+            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(localNonce.bytes)
+        }()
+        
+        guard localNonceDigest == recievedDigest else {
+            throw Error.keyNegotiationFailed
+        }
+        
+        let remoteNonceDigest = try {
+            try HMAC(key: sessionKey, variant: .sha2(.sha256)).authenticate(remoteNonce)
+        }()
+        
+        let newSessionKey = try generateSessionKey(
+            localNonce: Data(localNonce),
+            remoteNonce: Data(remoteNonce)
+        )
+        
+        return (sessionKey: newSessionKey, remoteNonceDigest: remoteNonceDigest)
     }
     
     /// Take a local and remote nonce from key negotiation, and generate a new session key
@@ -430,12 +514,13 @@ public struct MessageCoder {
         )
     }
     
+    /// Decode a UDP braodcast, auto-detecting the protocol version
     static func decodeUDPMessage(from data: Data) -> Message? {
         let allVersions = ProtocolVersion.allCases
 
         for version in allVersions {
             let coder = makeUDPMessageCoder(protocolVersion: version)
-            let message = try? coder.decodeMessage(from: data, isReturningMessage: true)
+            let message: Message? = try? coder.decodeMessage(from: data, isReturningMessage: true)
             
             if let message {
                 return message

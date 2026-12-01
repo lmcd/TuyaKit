@@ -7,17 +7,19 @@
 
 import Foundation
 
-public enum ProtocolVersion: String, Codable, Comparable, CaseIterable {
-    /// WORK IN PROGRESS
+public enum ProtocolVersion: String, Codable, Comparable, CaseIterable, Sendable {
+    /// 3.1 version of the LAN protocol. Fully implemented
+    ///
+    /// Considered old/rare, and not frequently found on newly purchased devices
     case v3_1 = "3.1"
     
-    /// 3.3 protocol is fully implemented
+    /// 3.3 version of the LAN protocol. Fully implemented
     case v3_3 = "3.3"
     
-    /// WORK IN PROGRESS
+    /// 3.4 version of the LAN protocol. Fully implemented
     case v3_4 = "3.4"
     
-    /// 3.5 protocol is fully implemented
+    /// 3.5 version of the LAN protocol. Fully implemented
     case v3_5 = "3.5"
     
     /// Allows comparing of two `ProtocolVersion`s
@@ -26,6 +28,7 @@ public enum ProtocolVersion: String, Codable, Comparable, CaseIterable {
         lhs.number < rhs.number
     }
     
+    /// Numberical representation of the version (e.g. `3.5`)
     var number: Double {
         switch self {
         case .v3_1: 3.1
@@ -40,7 +43,7 @@ public enum ProtocolVersion: String, Codable, Comparable, CaseIterable {
         rawValue.data(using: .ascii)!
     }
     
-    /// Version string + 12 zero bytes
+    /// Version string + 12 `0x00` bytes
     var protocolHeader: Data {
         data + Data(repeating: 0, count: 12)
     }

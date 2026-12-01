@@ -18,13 +18,13 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
         case mode = 5
     }
     
-    public enum LightKind: String, Codable {
+    public enum LightKind: String, Codable, Sendable {
         case led = "LED"
         case incandescent
         case halogen
     }
     
-    public enum Mode: String {
+    public enum Mode: String, Sendable {
         case white
     }
     
@@ -32,18 +32,18 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     
     public var isOn: Bool {
         get async throws {
-            try await dataPoint(for: .on)
+            try await value(forKey: .on)
         }
     }
     
     /// Turn device on
     public func turnOn() async throws {
-        try await setValue(true, for: .on)
+        try await setValue(true, forKey: .on)
     }
     
     /// Turn device off
     public func turnOff() async throws {
-        try await setValue(false, for: .on)
+        try await setValue(false, forKey: .on)
     }
     
     public func togglePower() async throws {
@@ -59,7 +59,7 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     
     public var minimumBightness: Double {
         get async throws {
-            let minimumBightness: Int = try await dataPoint(for: .minimumBrightness)
+            let minimumBightness: Int = try await value(forKey: .minimumBrightness)
             
             return Self.ilerp(minimumBightness, between: brightnessRange)
         }
@@ -67,7 +67,7 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     
     public var brightness: Double {
         get async throws {
-            let brightness: Int = try await dataPoint(for: .brightness)
+            let brightness: Int = try await value(forKey:  .brightness)
             
             return Self.ilerp(brightness, between: brightnessRange)
         }
@@ -75,29 +75,29 @@ public class DimmerDevice: Device<DimmerDevice.DataPointKey> {
     
     public var lightKind: LightKind {
         get async throws {
-            try await dataPoint(for: .lightKind)
+            try await value(forKey: .lightKind)
         }
     }
     
     public var mode: Mode {
         get async throws {
-            try await dataPoint(for: .mode)
+            try await value(forKey: .mode)
         }
     }
 
     public func setBrightness(_ brightness: Double) async throws {
         let tuyaValue = Self.lerp(brightness, between: brightnessRange)
         
-        try await setValue(tuyaValue, for: .brightness)
+        try await setValue(tuyaValue, forKey: .brightness)
     }
     
     public func setMinimumBrightness(_ minimumBrightness: Double) async throws {
         let tuyaValue = Self.lerp(minimumBrightness, between: brightnessRange)
         
-        try await setValue(tuyaValue, for: .minimumBrightness)
+        try await setValue(tuyaValue, forKey: .minimumBrightness)
     }
     
     public func setLightKind(_ lightKind: LightKind) async throws {
-        try await setValue(lightKind, for: .lightKind)
+        try await setValue(lightKind, forKey: .lightKind)
     }
 }

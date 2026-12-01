@@ -12,14 +12,15 @@ import NIO
 import SwiftyJSON
 
 public struct DiscoveredDeviceConfiguration: Codable {
-    let address: String
-    let id: String
-    let version: ProtocolVersion
+    public let address: String
+    public let id: String
+    public let version: ProtocolVersion
 }
 
 /// Used to scan for local devices on the network, by detecting their UDP broadcasts
 /// Note: some devices don't broadcast when connected somewhere else (e.g. SmartLife app) over TCP
 public actor DeviceDiscovery {
+    /// The IPv4 address of this machine
     var ipAddress: String? {
         guard let devices = try? System.enumerateDevices() else {
             return nil
@@ -44,10 +45,14 @@ public actor DeviceDiscovery {
 
         return ipAddresses.first
     }
+
+    private let udp6667 = UDPClient(eventLoopGroup: eventLoopGroup)
+    private let udp7000 = UDPClient(eventLoopGroup: eventLoopGroup)
     
     public init() {}
     
-    func makeDeviceDiscoveryMessageData() throws -> Data {
+    /// Make v3.5 device discovery message data, that's used to provoke listening to devices into advertising themselves
+    private func makeDeviceDiscoveryMessageData() throws -> Data {
         let data = [
             "from": "app",
             "ip": ipAddress!
@@ -64,9 +69,6 @@ public actor DeviceDiscovery {
         
         return messageData
     }
-
-    private let udp6667 = UDP(eventLoopGroup: eventLoopGroup)
-    private let udp7000 = UDP(eventLoopGroup: eventLoopGroup)
     
     public func discoverDevices(timeout: TimeInterval = 10) async throws -> AsyncStream<DiscoveredDeviceConfiguration> {
         let host = "0.0.0.0"

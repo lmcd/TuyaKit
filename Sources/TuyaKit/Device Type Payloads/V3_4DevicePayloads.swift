@@ -1,5 +1,5 @@
 //
-//  DefaultDevicePayloads.swift
+//  V3_4DevicePayloads.swift
 //  TuyaKit
 //
 //  Created by Lee McDermott on 31/01/2025.
@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct V3_5DevicePayloads: DevicePayloads {
+struct V3_4DevicePayloads: DevicePayloads {
     struct ControlPayload: TuyaPayload {
         struct Data: Codable {
             let dps: CommandData?

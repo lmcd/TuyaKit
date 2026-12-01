@@ -45,6 +45,7 @@ public struct Message: Equatable, Sendable {
     public let returnCode: UInt32?
     public let data: Data
 
+    /// Retrieve a `JSON` representation of `data`
     public var json: JSON {
         get throws {
             if data.isEmpty {

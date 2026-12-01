@@ -20,42 +20,42 @@ public class PlugSwitchDevice: Device<PlugSwitchDevice.DataPointKey> {
     
     public var timer: Int {
         get async throws {
-            try await dataPoint(for: .timer)
+            try await value(forKey: .timer)
         }
     }
     
     public var current: Int {
         get async throws {
-            try await dataPoint(for: .current)
+            try await value(forKey: .current)
         }
     }
     
     public var power: Int {
         get async throws {
-            try await dataPoint(for: .power)
+            try await value(forKey: .power)
         }
     }
     
     public var voltage: Int {
         get async throws {
-            try await dataPoint(for: .voltage)
+            try await value(forKey: .voltage)
         }
     }
     
     public var isOn: Bool {
         get async throws {
-            try await dataPoint(for: .on)
+            try await value(forKey: .on)
         }
     }
     
     /// Turn device on
     public func turnOn() async throws {
-        try await setValue(true, for: .on)
+        try await setValue(true, forKey: .on)
     }
     
     /// Turn device off
     public func turnOff() async throws {
-        try await setValue(false, for: .on)
+        try await setValue(false, forKey: .on)
     }
     
     @discardableResult

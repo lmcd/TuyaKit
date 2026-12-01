@@ -101,7 +101,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     }
     
     /// For type A bulbs
-    public enum ScenePreset: String, Codable {
+    public enum ScenePreset: String, Codable, Sendable {
         case scene1 = "scene_1" // Nature
         case scene2 = "scene_2"
         case scene3 = "scene_3" // Rave
@@ -109,9 +109,9 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     }
     
     /// For type B bulbs
-    public struct CustomScene: RawRepresentable {
-        public struct Segment: RawRepresentable, CustomStringConvertible {
-            public enum Transition: Int {
+    public struct CustomScene: RawRepresentable, Equatable, Sendable {
+        public struct Segment: RawRepresentable, CustomStringConvertible, Sendable {
+            public enum Transition: Int, Sendable {
                 case instant
                 case jumping
                 case fade
@@ -263,15 +263,13 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
         }
     }
     
-    public enum Mode: String, Codable, CaseIterable {
+    public enum Mode: String, Codable, CaseIterable, Sendable {
         case white
         /// Tuya uses the UK spelling
         case color = "colour"
         case scene
         case music
     }
-    
-    override var label: String { "com.lmcd.BulbDevice" }
     
     let temperatureRange = 0...1000
     let brightnessRange = 10...1000
@@ -280,18 +278,18 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     
     public var isOn: Bool {
         get async throws {
-            try await dataPoint(for: .on)
+            try await value(forKey: .on)
         }
     }
     
     /// Turn device on
     public func turnOn() async throws {
-        try await setValue(true, for: .on)
+        try await setValue(true, forKey: .on)
     }
     
     /// Turn device off
     public func turnOff() async throws {
-        try await setValue(false, for: .on)
+        try await setValue(false, forKey: .on)
     }
     
     public func togglePower() async throws {
@@ -307,13 +305,13 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     
     public var mode: Mode {
         get async throws {
-            try await dataPoint(for: .mode)
+            try await value(forKey: .mode)
         }
     }
     
     public var brightness: Double {
         get async throws {
-            let brightness: Int = try await dataPoint(for: .brightness)
+            let brightness: Int = try await value(forKey: .brightness)
             
             return Self.ilerp(brightness, between: brightnessRange)
         }
@@ -321,7 +319,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     
     public var color: Color {
         get async throws {
-            let hexValue: String = try await dataPoint(for: .color)
+            let hexValue: String = try await value(forKey: .color)
 
             return try tuyaValueToColor(hexValue: hexValue)
         }
@@ -329,7 +327,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     
     public var temperature: Double {
         get async throws {
-            let colorTemperature: Int = try await dataPoint(for: .temperature)
+            let colorTemperature: Int = try await value(forKey: .temperature)
             
             return Double(colorTemperature) / 1000
         }
@@ -337,25 +335,25 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     
     public var customScene: CustomScene {
         get async throws {
-            try await dataPoint(for: .customScene)
+            try await value(forKey: .customScene)
         }
     }
     
     public var scenePreset: ScenePreset {
         get async throws {
-            try await dataPoint(for: .scenePreset)
+            try await value(forKey: .scenePreset)
         }
     }
     
     public var timerSeconds: Int {
         get async throws {
-            try await dataPoint(for: .timer)
+            try await value(forKey: .timer)
         }
     }
     
     required public init(
         id: String,
-        name: String? = nil,
+        gatewayID: String? = nil,
         address: String,
         localKey: String,
         protocolVersion: ProtocolVersion,
@@ -364,7 +362,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     ) {
         super.init(
             id: id,
-            name: name,
+            gatewayID: gatewayID,
             address: address,
             localKey: localKey,
             protocolVersion: protocolVersion,
@@ -379,7 +377,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
             bulbType = .B
         }
     }
-
+    
     /// Convert an RGB value to the hex representation expected by Tuya Bulb.
     func colorToTuyaValue(_ color: Color) throws -> String {
         switch bulbType {
@@ -406,15 +404,15 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     /// If the device is off, it wil turn on when the timer is triggered
     /// If the device is on, it wil turn off when the timer is triggered
     public func setTimerSeconds(_ seconds: Int) async throws {
-        try await setValue(seconds, for: .timer)
+        try await setValue(seconds, forKey: .timer)
     }
     
     public func setMode(_ mode: Mode) async throws {
-        try await setValue(mode, for: .mode)
+        try await setValue(mode, forKey: .mode)
     }
 
     public func setCustomScene(_ customScene: CustomScene, changeMode: Bool = true) async throws {
-        var dataPoints: [DataPointKey: any Codable] = [
+        var dataPoints: [DataPointKey: any DataPointValue] = [
             .customScene: customScene.rawValue
         ]
         
@@ -426,13 +424,13 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
     }
     
     public func setScenePreset(_ scenePreset: ScenePreset) async throws {
-        try await setValue(scenePreset, for: .scenePreset)
+        try await setValue(scenePreset, forKey: .scenePreset)
     }
     
     public func setBrightness(_ brightness: Double) async throws {
         let value = Self.lerp(brightness, between: brightnessRange)
         
-        try await setValue(value, for: .brightness)
+        try await setValue(value, forKey: .brightness)
     }
     
     public func setTemperatureFast(_ temperature: Double, brightness: Double, transition: Transition = .fade) async throws {
@@ -481,26 +479,21 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
         // ┌───────────────────────┐
         // │ 1002803e803e800000000 │
         // └───────────────────────┘
-        
-        let dataPointIndex = try dataPointIndex(forKey: .control)
-        
+
         let colorValue = try colorToTuyaValue(color)
         let brightnessValue = Self.lerp(brightness, between: 0...1000).zeroPaddedHex4
         let temperatureValue = Int(temperature * 1000).zeroPaddedHex4
         
         let string = "\(transition.rawValue)\(colorValue)\(brightnessValue)\(temperatureValue)"
         
-        try await send(
-            command: .control,
-            data: [dataPointIndex: string]
-        )
+        try await setValueFast(string, forKey: .control)
     }
     
     public func setColorTemperature(_ temperature: Double, brightness: Double, changeMode: Bool = true) async throws {
         let temperatureValue = Int(temperature * 1000)
         let brightnessValue = Self.lerp(brightness, between: brightnessRange)
         
-        var dataPoints: [DataPointKey: any Codable] = [
+        var dataPoints: [DataPointKey: any DataPointValue] = [
             .temperature: temperatureValue,
             .brightness: brightnessValue
         ]
@@ -531,7 +524,7 @@ public class BulbDevice: Device<BulbDevice.DataPointKey> {
         let hexValue = try colorToTuyaValue(color)
         let string = "\(hexValue)"
         
-        var dataPoints: [DataPointKey: any Codable] = [
+        var dataPoints: [DataPointKey: any DataPointValue] = [
             .color: string
         ]
         
